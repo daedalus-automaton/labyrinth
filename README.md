@@ -1,88 +1,117 @@
 # labyrinth
 
-Cross-references a project's daedalus runs against its task files and local git branches, and grades each task file / issue-branch by whether its work reached the merge target — squash-merge-aware, because plain `git branch --no-merged` cannot see squash merges. Strictly read-only against the repo: it never mutates git state or files. Consumers that parse the output (`tasks-cleanup`, `daed-cont`, `run-daedalus` skill docs, ai-memory notes) are updated in the same change.
+A fully CLI-managed task manager backed by SQLite: create, track, grade, and close tasks with an explicit lifecycle state, backed by squash-aware git merge verification. Self-contained — depends only on git, SQLite, and the filesystem; strictly read-only against any git repo it inspects (it mutates only its own database).
 
-## Dependency
+## Data model
 
-Labyrinth is an independent project; daedalus is consumed only through its external contracts — the Temporal visibility attributes, the `daedalus: issue …` / close-commit subjects, and its config `temporal.host`. Run memory comes from the visibility attributes (`DaedalusTaskFile`, `DaedalusRepo`), which daedalus must expose first (tracked in daedalus's own task tracker). Until then the plain and match views are dead — labyrinth parses no shell history, ever.
+SQLite database (config `db_path`, default `~/.local/share/labyrinth/labyrinth.db`), schema created on first open:
+
+```sql
+CREATE TABLE IF NOT EXISTS projects (
+  name      TEXT PRIMARY KEY,   -- repo-root basename
+  repo_path TEXT NOT NULL DEFAULT ''  -- absolute repo root ('' = non-repo project)
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id               INTEGER PRIMARY KEY,
+  project          TEXT NOT NULL REFERENCES projects(name),
+  slug             TEXT NOT NULL,             -- unique per project
+  title            TEXT NOT NULL,
+  brief            TEXT NOT NULL DEFAULT '',
+  full_desc        TEXT NOT NULL DEFAULT '',
+  status           TEXT NOT NULL DEFAULT 'filed',
+  branch           TEXT,                      -- set by `attach`; grading input
+  date_filed       INTEGER NOT NULL,          -- unix seconds
+  changed_status_at INTEGER NOT NULL          -- unix seconds, updated on every status change
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_project_slug ON tasks(project, slug);
+```
+
+- States: `filed` (created, no work), `implemented` (work exists on a branch, unverified), `merged` (grading verified the work reached the target), `indexed` (closed), `deleted` (discarded — the row is retained for the audit trail), `deferred` (parked).
+- Timestamps are unix seconds internally, rendered local-timezone in all output.
+- One database serves every project; every command operates on one project (repo-root basename, `-p <name>` override). `init` registers the project from the current repo root; `new` auto-registers when run inside a repo.
+
+## Retention
+
+- Open tasks (`filed`, `implemented`, `deferred`) are never touched automatically — their `full_desc` is only ever cleared by an explicit `prune <task>…`.
+- Closed tasks (`merged`, `indexed`, `deleted`) keep `full_desc` for 14 days after `changed_status_at`, then a lazy sweep (single idempotent `UPDATE` run on every invocation, before any output) trims `full_desc` to empty — the brief is kept permanently.
+- The sweep only ever matches rows violating retention (closed + old + `full_desc` non-empty); a second run is a no-op.
+- When the sweep trims anything it prints `pruned N task(s) past retention` to stderr (N > 0); silent otherwise.
+- SQLite access: WAL journal + 5s busy_timeout — concurrent invocations never surface `database is locked`.
 
 ## Usage
 
 ```
-labyrinth [match] [branch] [--all] [-d | --default | -b | --branch <ref>]
+labyrinth [-v | --version]
+labyrinth init
+labyrinth new <title> [--brief <text>] [-p <project>]
+labyrinth list [-s <state>] [--json] [-p <project>]
+labyrinth projects [--json]
+labyrinth show <task> [--json]
+labyrinth set <task> [--title <t>] [--brief <b>]
+labyrinth edit <task>
+labyrinth state <task> <filed|implemented|merged|indexed|deleted|deferred>
+labyrinth attach <task> <branch-ref>
+labyrinth defer <task>
+labyrinth delete <task>
+labyrinth index <task>
+labyrinth prune [<task>…]
+labyrinth branches [-p <project>]
+labyrinth grade [task] [-d | --default | -b | --branch <ref>] [--json]
 ```
 
-- plain view: every run in Temporal visibility for the current repo, newest first; errors `labyrinth: no runs found for project: <name>` (exit 1) on zero rows.
-- `match`: one graded line per task file. Anchors on current files (mtime ≤ 30d, top-level `done-index.md` excluded) plus gone files whose newest run is ≤ 30d old (` (file gone)` marker). Older files appear under a `stale (not graded, >30d)` heading with their last-run stamp — never silently dropped.
-- `branch`: dangling local issue-branches plus last-run mapping.
-- `--all`: opt-in full-history grading, no 30d window.
-- `-d, --default`: grade against the auto-detected default branch (`origin/HEAD` symref, else `master`, else `main`) as both baseline and integration target.
-- `-b, --branch <ref>`: grade against the named ref as both baseline and integration target. Mutually exclusive with `-d`. Without either: baseline `master`, integration `develop` falling back to `master`.
-- Unknown args → usage error, exit 1; all errors prefixed `labyrinth:` on stderr; exit 1 on unknown arg, unreachable Temporal frontend, zero runs in plain view, missing task dir.
-- `match` + `branch` combine into one report: `branches:` header, blank line, `task files:`, match section.
+- `-v`, `--version`, or the `version` subcommand print the version and exit; position-0 `-v` short-circuits before subcommand parsing.
 
-Project identity: repo root via `git rev-parse --show-toplevel`; visibility scoped by `DaedalusRepo == <repo root>` verbatim.
+- `init` registers the project from the current repo root (`git rev-parse --show-toplevel` → name + `repo_path`), idempotent.
+- `new` inserts a row: slug derived from the title (lowercase kebab-case, ASCII-only — non-ASCII dropped, spaces → `-`, runs collapsed, ≤ 64 chars; duplicate slug → hard error), `date_filed` = now, status `filed`; auto-registers the project from the current repo root when missing; `--brief` fills the brief.
+- `list` prints a table: `ID␣│␣STATUS␣│␣SLUG␣│␣CHANGED` (changed-status date), sorted by `changed_status_at` desc; `-s` filters.
+- `projects` prints a table: `PROJECT␣│␣OPEN␣│␣CLOSED` task counts.
+- `show` prints all fields including `full_desc`.
+- `set` updates title/brief in place (reslugs on title change, collision-checked).
+- `edit` opens `full_desc` in `$EDITOR`; `$EDITOR` unset → clean error; `new` leaves `full_desc` empty.
+- `state` sets the status and stamps `changed_status_at`; any transition is legal (resurrecting a `deleted` task included); unknown state → usage error.
+- `attach <task> <branch-ref>` binds any branch name: sets the `branch` column (ref must exist in the project's registered repo); not a status change, never stamps.
+- `defer`, `delete`, `index` are status transitions (`deferred`, `deleted`, `indexed` respectively) stamping `changed_status_at`; `delete` never removes the row.
+- `prune` with task refs trims `full_desc` on those tasks regardless of state (requested only); with no refs it runs the retention sweep manually.
+- `branches` lists the project repo's local branches with their bound task, if any — unbound branches are the dangling work.
+- `grade` verifies tasks in `filed`/`implemented` state that have a resolvable branch; closed states are never re-graded. Git inspection runs against the project's registered repo, so `-p <project>` works from anywhere. On verified merge it sets `status = merged` and stamps `changed_status_at`. Unverifiable (pruned tip) tasks are reported and left untouched — never auto-merged.
+- `--json` on `list`/`projects`/`show`/`grade` emits the same data as one JSON document — the machine face, kept in lockstep with the tables by goldens.
+- Task reference: id, slug, or unique slug prefix; ambiguity → error listing candidates.
+- Project resolution, every command: `-p <name>` if given, else the repo-root basename of the current folder (`git rev-parse --show-toplevel`). Resolved and registered → the command operates on it; resolved but unregistered → error `unknown project: <name> — run labyrinth init in the repo, or pass -p <project>`; not a repo and no `-p` → error `no project: run labyrinth init inside a repo, or pass -p <project>`.
+- `-p <project>` with an unregistered project errors as above; projects registered with `repo_path = ''` (non-repo) error `no repo registered for project: <name>` on `attach`/`branches`/`grade` — state commands work.
+- Exit 0 on success, 1 on usage error, not-found, ambiguous reference, or grade failure. Errors prefixed `labyrinth:` on stderr.
+- Tables are the default prose face: every column pads to the widest value actually shown in the result set, so all rows align and each stays one line — no wrapping or breaklines; width respects the terminal (ioctl when stdout is a tty, uncapped when piped), and only when a padded row still exceeds it does the widest flexible column truncate with `…`. `show` prints an aligned key/value block. Output shapes for `show`/`branches`/`grade` are proposed by the implementing round, recorded here when merged, and golden-pinned from day one; `list`'s and `projects`' shapes are fixed above.
 
-## Configuration
+## Grading
 
-Global only: `~/.config/labyrinth/config.yaml` (`temporal.host`, `temporal.namespace`) with per-key fallback to `~/.config/daedalus/config.yaml` (`temporal.host`); defaults `127.0.0.1:7233` / `default`; parsed with yaml.v3. No queue key — repo scoping makes it redundant, and per-project queues (some projects set their own) never leak in.
+Branch resolution per task: the `branch` column only — set by `attach`, any branch name, resolved in the project's registered repo. No name conventions and no discovery heuristics: a task with no bound branch has nothing to grade and is reported as such. Binding is by ref name, so rebases are transparent: the tip resolves fresh at grade time, and verdicts are content-based (sha-agnostic) — a history rewrite cannot flip a verdict, and a stamped `merged` row is closed history that is never re-graded.
 
-## Data sources
-
-1. Temporal visibility: one `ListWorkflow` query with the `DaedalusRepo` filter. Per row: workflow id (displayed verbatim, never decomposed), `DaedalusStatus`, `DaedalusStartedAt` (ran-at instant; row StartTime is submission), `LastActivityAt`, close time, `DaedalusDependsOn`, `DaedalusTaskFile` (verbatim `-task/--task` value), `DaedalusRepo`. Rows predating the attributes carry no task-file link → stamped `link unknown`; no convention inference (issue names are operator-typed and ambiguous — e.g. one issue name substring-matched two different files in real history).
-2. Live local branches — one `for-each-ref --format='%(refname:short)%09%(objectname)'` call.
-3. Reflogs — deleted branches via `$GITDIR/logs/refs/heads/<branch>`, tip = last entry's new sha.
-4. git-del logs — `~/.cache/git-del/*.log`, `branch<TAB>sha`, last record per branch wins, sha must match `^[0-9a-f]{7,}$`; format stays git-del-owned.
-5. Delivery commits on the current branch — subject `daedalus: issue <name>`; committer date outranks all branch-suffix epochs.
-6. Close commits on aborted snapshots — `daedalus: workflow <id> closed without approval` (legacy `daedalus: run closed without approval`); the close commit's wid replaces the row's wid on the aborted path.
-7. Task files — `~/Projects/tasks/<project>/**/*.md`, exact top-level `done-index.md` excluded.
-8. Grading baselines — per the flag matrix above.
-
-Branch shapes match the core name, not the prefix: `issue-<name>` with optional numeric `-<epoch>` or `-YYYYMMDD-HHMM` delivery-rename suffix under any one-level prefix, live or reflog; aborted `aborted/[<flow>-]issue-<name>`. `branch_prefix` is deployment config and never matched literally.
-
-Name resolution: workflow ids are never parsed. A run's issue name is the longest `<name>` with a candidate artifact for `issue-<name>` (live/reflog/git-del) whose wid ends with `-<name>`; the branch view mirrors it; the delivery grep uses the same name. Accepted corners, both report-visible and never a false `[merged]`: a wid whose true-name artifacts are all gone may resolve to a shorter suffix name; a run whose only record is a delivery commit with zero branch artifacts is missed.
-
-## Status ladder (match view)
-
-- `[task-filed]` — file exists, no run ever linked (`link unknown` rows do not count as links).
-- `[daedalus-ran]` — runs linked, no branch anywhere for the newest run, no qualifying aborted snapshot. Stamp `↳ <YYYYMMDD-HHMM> <wid> (ran, no branch)`.
-- `[waiting-merge]` — branch found, work not in the grading target, not contained in another local branch. Stamp `↳ <YYYYMMDD-HHMM> <wid>: <branch>`.
-- `[merged]` — work landed: current checked-out branch (unconditional), tip contained in another local branch, ancestor of baseline, squash-absorbed, contained in the integration ref, or aborted snapshot postdating the newest run / verifiably absorbed. Stamp `↳ <YYYYMMDD-HHMM> <wid>: <branch>`; empty date when the tip object is pruned.
-- Pruned tip whose grading is unverifiable grades `[waiting-merge]` with `↳ <wid>: <branch> (tip pruned)` — never a silent `[merged]`.
-
-Branch view statuses: `merged` (is the current branch) else `unfinished`.
-
-## Squash-aware grading
+A squash merge lands the branch's work as a brand-new commit on the target with no ancestry link to the branch tip, so `git branch --no-merged` / merge-base checks cannot see it. Verdicts are therefore content-based:
 
 1. `git merge-base --is-ancestor` fast path.
 2. `git diff <base>...<tip> --name-only` → touched paths; per-path blob equality filters fork-point noise; empty set → merged.
 3. Per divergent path: 3-way `git merge-file` reproduction (branch blob into base's current blob, fork point as base) reproducing the target blob exactly → absorbed; else blob-in-history walk via `git log --find-object=<blob> <base> -- <path>`.
 4. File-name containment in squash commits is deliberately insufficient — a straggler path may ride a different merge.
-5. Containment in any other local branch (`git branch --contains <tip>`, self skipped) counts as merged / not dangling.
-6. Verdicts memoized per tip sha, per invocation only.
+5. Containment in any other local branch (`git branch --contains <tip>`, self skipped) counts as merged.
+6. Verdicts memoized per tip sha, per invocation only. Grading is serial per task set — task stores are small; batching infra is deliberately absent until measured as slow.
 
-## Output contract
+Targets: default baseline `master`, integration `develop` falling back to baseline; `-d` auto-detects the default branch (`origin/HEAD` symref, else `master`, else `main`) as both; `-b <ref>` names both. `-d` and `-b` are mutually exclusive. Baselines hard-coded as above unless overridden by config or flags.
 
-- Runs view: `<YYYY-MM-DD HH:MM>␣␣<name padded to 24>␣<file>` (file column = `DaedalusTaskFile`; `link unknown` marker in its place on pre-attr rows), newest first by `DaedalusStartedAt`.
-- Match view: `[status]␣␣<relpath>[ (file gone)]`.
-- Stamps: `    ↳ <YYYYMMDD-HHMM> <wid>: <branch>`, `    ↳ <YYYYMMDD-HHMM> <wid>: <branch> (tip pruned)`, `    ↳ <YYYYMMDD-HHMM> <wid> (ran, no branch)`, `    ↳ <wid>: <branch>` (merged, pruned tip — no date), `    ↳ dep <workflow-id>`, `    ↳ link unknown`.
-- Branch view: `<YYYY-MM-DD HH:MM>␣␣<branch> (<status>)` then `    ↳ <name> → <file> (last run <YYYY-MM-DD HH:MM>)` or `    ↳ no daedalus run found in history`.
-- Stale section: `stale (not graded, >30d)` heading, then `[stale]␣␣<relpath>` with `    ↳ last run <YYYY-MM-DD HH:MM>`.
-- Default-mode lines are byte-compatible with the report format downstream automation already parses; local-timezone dates; Unix-seconds epochs internally.
+## Configuration
 
-## Performance
-
-- Grade only what the active view consumes; match view grades tips reachable from its files' newest runs.
-- Batched git: one `for-each-ref` for all tips, `cat-file --batch` for blob reads, `for-each-ref --merged <tip>` for containment, `--find-object` for absorption.
-- Goroutine pool (min(GOMAXPROCS, work)) over per-tip grading; git is shelled out — go-git lacks `merge-file` and is slow at log walks.
-- Grading-result persistence across invocations: deliberately deferred until per-run latency still matters after batching.
+`~/.config/labyrinth/config.yaml` (yaml.v3): `db_path` (default `~/.local/share/labyrinth/labyrinth.db`), `baseline` (default `master`), `integration` (default `develop`). Missing file tolerated; defaults apply.
 
 ## Implementation layout
 
-Single flat Go package, binary `labyrinth`, module root = repo root: `main.go` (args, routing, exit codes), `config.go` (config chain), `visibility.go` (Temporal client `go.temporal.io/api`, typed row structs), `git.go` (batched plumbing + name-set enumeration), `grade.go` (candidates, suffix resolution, squash grading, memo map, pool), `report.go` (pure renderers), `*_test.go` (fixture repos in `t.TempDir()` incl. GC'd-tip simulation via fake git-del log + missing object, golden-file output tests, unit tests for suffix resolution / candidate ranking / config chain).
+Single flat Go package, binary `labyrinth`, module root = repo root: `main.go` (subcommand dispatch, version var + `-v`/`version` short-circuit, exit codes), `config.go` (config load), `store.go` (SQLite open + schema creation, project registry, task CRUD, status transitions with `changed_status_at` stamping, retention sweep, task-reference resolution; driver `modernc.org/sqlite` — pure Go, no cgo; WAL + busy_timeout), `git.go` (plumbing: for-each-ref, contains, merge-base, diff, merge-file, find-object, rev-parse), `grade.go` (branch resolution, squash grading, memo map), `report.go` (pure renderers, table + JSON faces for list/show/projects/branches/grade output), `Makefile` (`build` ldflags-stamped, `install`, `test` -race), `*_test.go` (tempfile-DB fixtures, fixture git repos in `t.TempDir()`, golden CLI-output tests both faces, unit tests for slug derivation, transitions, retention-sweep boundaries and non-target protection, grading corners).
 
-Consumer migration lands with the binary: the consuming skill docs re-point to `labyrinth` with the new flag surface.
+## Build & release
+
+- Version wiring: `main.go` holds `var version = "(devel)"`; `make build` stamps it with the most recent git tag via `go build -ldflags "-X main.version=$$(git describe --tags --abbrev=0 2>/dev/null)"` — a plain `go build`/`go install` (no tags) reports `(devel)`.
+- `make install` runs `go install .` from the repo root; releases are git tags (`vX.Y.Z`) — the next `make build`/`make install` picks the newest tag up.
+- `make test` runs `go test -race -count=1 ./...` (uncached, race-true).
+- `-v`/`version` output: the stamped version, or `(devel)`.
 
 ## Verification
 
-`go build -o /dev/null ./...`, `go test ./...`, then one live pass per view (`labyrinth`, `labyrinth match`, `labyrinth branch`, `labyrinth match -d`, `labyrinth match -b develop`) against a real project once the daedalus attributes have landed.
+`go build -o /dev/null ./...`, `go test ./...`, `go vet ./...`; golden tests pin every command's output; `grep -ri 'daedalus\|temporal' --include='*.go' --include='*.md' .` finds nothing.
