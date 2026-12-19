@@ -1,0 +1,1280 @@
+package labyrinth
+
+import (
+	"database/sql"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+func newTestStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "test.db")
+	store, _, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	return store, dbPath
+}
+
+func TestOpenStoreCreatesSchema(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	var count int
+	err := store.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('projects', 'tasks')`).Scan(&count)
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	if count != 2 {
+		t.Errorf("expected 2 tables, got %d", count)
+	}
+}
+
+func TestRegisterProject(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	err := store.RegisterProject("testproj", "/path/to/repo")
+	if err != nil {
+		t.Fatalf("RegisterProject: %v", err)
+	}
+
+	p, err := store.GetProject("testproj")
+	if err != nil {
+		t.Fatalf("GetProject: %v", err)
+	}
+	if p.Name != "testproj" || p.RepoPath != "/path/to/repo" {
+		t.Errorf("got %+v, want name=testproj repo_path=/path/to/repo", p)
+	}
+}
+
+func TestRegisterProjectIdempotent(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	err := store.RegisterProject("testproj", "/path/to/repo")
+	if err != nil {
+		t.Fatalf("first RegisterProject: %v", err)
+	}
+	err = store.RegisterProject("testproj", "/path/to/repo")
+	if err != nil {
+		t.Fatalf("second RegisterProject: %v", err)
+	}
+
+	p, err := store.GetProject("testproj")
+	if err != nil {
+		t.Fatalf("GetProject: %v", err)
+	}
+	if p.Name != "testproj" {
+		t.Errorf("got %+v", p)
+	}
+}
+
+func TestGetProjectUnknown(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	_, err := store.GetProject("unknown")
+	if err == nil {
+		t.Fatal("expected error for unknown project")
+	}
+	if !strings.Contains(err.Error(), "unknown project: unknown") {
+		t.Errorf("wrong error: %v", err)
+	}
+}
+
+func TestListProjects(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("proj-a", "/path/a")
+	store.RegisterProject("proj-b", "/path/b")
+
+	projects, err := store.ListProjects()
+	if err != nil {
+		t.Fatalf("ListProjects: %v", err)
+	}
+	if len(projects) != 2 {
+		t.Fatalf("expected 2 projects, got %d", len(projects))
+	}
+	if projects[0].Name != "proj-a" || projects[1].Name != "proj-b" {
+		t.Errorf("unexpected order: %+v", projects)
+	}
+}
+
+func TestCreateTask(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+
+	task, err := store.CreateTask("testproj", "Test Task", "Brief description", "Full description", "group/path")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	if task.Title != "Test Task" {
+		t.Errorf("title: got %q, want %q", task.Title, "Test Task")
+	}
+	if task.Brief != "Brief description" {
+		t.Errorf("brief: got %q, want %q", task.Brief, "Brief description")
+	}
+	if task.FullDesc != "Full description" {
+		t.Errorf("full_desc: got %q, want %q", task.FullDesc, "Full description")
+	}
+	if task.Status != "filed" {
+		t.Errorf("status: got %q, want %q", task.Status, "filed")
+	}
+	if task.GroupPath != "group/path" {
+		t.Errorf("group_path: got %q, want %q", task.GroupPath, "group/path")
+	}
+	if task.UUID == "" {
+		t.Error("uuid should be generated")
+	}
+	if task.Slug == "" {
+		t.Error("slug should be derived")
+	}
+	if task.DateFiled == 0 {
+		t.Error("date_filed should be set")
+	}
+	if task.ChangedStatusAt == 0 {
+		t.Error("changed_status_at should be set")
+	}
+}
+
+func TestCreateTaskGeneratesUUID(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+
+	task, err := store.CreateTask("testproj", "Test Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	if task.UUID == "" {
+		t.Fatal("uuid should not be empty")
+	}
+	parts := strings.Split(task.UUID, "-")
+	if len(parts) != 5 {
+		t.Errorf("uuid format wrong: %q", task.UUID)
+	}
+	if len(task.UUID) != 36 {
+		t.Errorf("uuid length wrong: %d", len(task.UUID))
+	}
+}
+
+func TestCreateTaskSlugDerivation(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+
+	task, err := store.CreateTask("testproj", "My Test Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	if task.Slug != "my-test-task" {
+		t.Errorf("slug: got %q, want %q", task.Slug, "my-test-task")
+	}
+}
+
+func TestCreateTaskSlugFallbackToUUID(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+
+	task, err := store.CreateTask("testproj", "🎉🎊", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	if task.Slug != task.UUID {
+		t.Errorf("slug should fall back to uuid: got %q, want %q", task.Slug, task.UUID)
+	}
+}
+
+func TestCreateTaskSlugLengthCap(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+
+	longTitle := strings.Repeat("a-", 40)
+	task, err := store.CreateTask("testproj", longTitle, "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	if len(task.Slug) > 64 {
+		t.Errorf("slug too long: %d chars: %q", len(task.Slug), task.Slug)
+	}
+}
+
+func TestCreateTaskDuplicateSlugError(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+
+	_, err := store.CreateTask("testproj", "Test Task", "Brief 1", "Desc 1", "")
+	if err != nil {
+		t.Fatalf("first CreateTask: %v", err)
+	}
+
+	_, err = store.CreateTask("testproj", "Test Task", "Brief 2", "Desc 2", "")
+	if err == nil {
+		t.Fatal("expected duplicate slug error")
+	}
+	if !strings.Contains(err.Error(), "duplicate slug") {
+		t.Errorf("wrong error: %v", err)
+	}
+}
+
+func TestCreateTaskSameSlugDifferentProjects(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("proj-a", "/path/a")
+	store.RegisterProject("proj-b", "/path/b")
+
+	_, err := store.CreateTask("proj-a", "Test Task", "Brief 1", "Desc 1", "")
+	if err != nil {
+		t.Fatalf("CreateTask proj-a: %v", err)
+	}
+
+	_, err = store.CreateTask("proj-b", "Test Task", "Brief 2", "Desc 2", "")
+	if err != nil {
+		t.Fatalf("CreateTask proj-b: %v", err)
+	}
+}
+
+func TestGetTaskByID(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, err := store.CreateTask("testproj", "Test Task", "Brief", "Desc", "group/path")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	task, err := store.GetTaskByID(created.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID: %v", err)
+	}
+	if task.ID != created.ID {
+		t.Errorf("ID mismatch: got %d, want %d", task.ID, created.ID)
+	}
+	if task.UUID != created.UUID {
+		t.Errorf("UUID mismatch: got %q, want %q", task.UUID, created.UUID)
+	}
+}
+
+func TestGetTaskByIDNotFound(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	_, err := store.GetTaskByID(999)
+	if err == nil {
+		t.Fatal("expected error for not found")
+	}
+	if !strings.Contains(err.Error(), "task not found") {
+		t.Errorf("wrong error: %v", err)
+	}
+}
+
+func TestResolveTaskRefByID(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, err := store.CreateTask("testproj", "Test Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	task, err := store.ResolveTaskRef("testproj", "1")
+	if err != nil {
+		t.Fatalf("ResolveTaskRef: %v", err)
+	}
+	if task.ID != created.ID {
+		t.Errorf("ID mismatch: got %d, want %d", task.ID, created.ID)
+	}
+}
+
+func TestResolveTaskRefBySlug(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, err := store.CreateTask("testproj", "Test Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	task, err := store.ResolveTaskRef("testproj", created.Slug)
+	if err != nil {
+		t.Fatalf("ResolveTaskRef: %v", err)
+	}
+	if task.ID != created.ID {
+		t.Errorf("ID mismatch: got %d, want %d", task.ID, created.ID)
+	}
+}
+
+func TestResolveTaskRefNumericSlugFallthrough(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, err := store.CreateTask("testproj", "777", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	task, err := store.ResolveTaskRef("testproj", "777")
+	if err != nil {
+		t.Fatalf("ResolveTaskRef numeric ref should fall through to slug: %v", err)
+	}
+	if task.ID != created.ID {
+		t.Errorf("ID mismatch: got %d, want %d", task.ID, created.ID)
+	}
+}
+
+func TestResolveTaskRefByPrefix(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, err := store.CreateTask("testproj", "Unique Task Name", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	prefix := created.Slug[:4]
+	task, err := store.ResolveTaskRef("testproj", prefix)
+	if err != nil {
+		t.Fatalf("ResolveTaskRef: %v", err)
+	}
+	if task.ID != created.ID {
+		t.Errorf("ID mismatch: got %d, want %d", task.ID, created.ID)
+	}
+}
+
+func TestResolveTaskRefAmbiguousPrefix(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	_, err := store.CreateTask("testproj", "Task Alpha", "Brief 1", "Desc 1", "")
+	if err != nil {
+		t.Fatalf("CreateTask 1: %v", err)
+	}
+	_, err = store.CreateTask("testproj", "Task Beta", "Brief 2", "Desc 2", "")
+	if err != nil {
+		t.Fatalf("CreateTask 2: %v", err)
+	}
+
+	_, err = store.ResolveTaskRef("testproj", "task")
+	if err == nil {
+		t.Fatal("expected ambiguous error")
+	}
+	if !strings.Contains(err.Error(), "ambiguous task reference") {
+		t.Errorf("wrong error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "task-alpha") || !strings.Contains(err.Error(), "task-beta") {
+		t.Errorf("error should list candidates: %v", err)
+	}
+}
+
+func TestResolveTaskRefNotFound(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+
+	_, err := store.ResolveTaskRef("testproj", "nonexistent")
+	if err == nil {
+		t.Fatal("expected not found error")
+	}
+	if !strings.Contains(err.Error(), "task not found") {
+		t.Errorf("wrong error: %v", err)
+	}
+}
+
+func TestResolveTaskRefWrongProject(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("proj-a", "/path/a")
+	store.RegisterProject("proj-b", "/path/b")
+	created, err := store.CreateTask("proj-a", "Test Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	_, err = store.ResolveTaskRef("proj-b", strconv.FormatInt(created.ID, 10))
+	if err == nil {
+		t.Fatal("expected error for task in different project")
+	}
+	if !strings.Contains(err.Error(), "task not found in project") {
+		t.Errorf("wrong error: %v", err)
+	}
+}
+
+func TestResolveTaskRefEmpty(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	if _, err := store.CreateTask("testproj", "Task One", "Brief", "Desc", ""); err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	_, err := store.ResolveTaskRef("testproj", "")
+	if err == nil {
+		t.Fatal("expected error for empty ref in one-task project")
+	}
+	if !strings.Contains(err.Error(), "task not found") {
+		t.Errorf("wrong error: %v", err)
+	}
+
+	if _, err := store.CreateTask("testproj", "Task Two", "Brief", "Desc", ""); err != nil {
+		t.Fatalf("CreateTask 2: %v", err)
+	}
+
+	_, err = store.ResolveTaskRef("testproj", "")
+	if err == nil {
+		t.Fatal("expected error for empty ref in two-task project")
+	}
+	if !strings.Contains(err.Error(), "task not found") {
+		t.Errorf("wrong error: %v", err)
+	}
+}
+
+func TestResolveTaskRefCrossProjectNumericSlug(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("proj-a", "/path/a")
+	store.RegisterProject("proj-b", "/path/b")
+	other, err := store.CreateTask("proj-b", "Other Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask proj-b: %v", err)
+	}
+	digit := strconv.FormatInt(other.ID, 10)
+	created, err := store.CreateTask("proj-a", digit, "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask proj-a: %v", err)
+	}
+
+	task, err := store.ResolveTaskRef("proj-a", digit)
+	if err != nil {
+		t.Fatalf("ResolveTaskRef: %v", err)
+	}
+	if task.ID != created.ID {
+		t.Errorf("ID mismatch: got %d, want %d", task.ID, created.ID)
+	}
+}
+
+func TestResolveTaskRefLikeEscaping(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	if _, err := store.CreateTask("testproj", "ab-c", "Brief", "Desc", ""); err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	for _, ref := range []string{"a_", "%"} {
+		_, err := store.ResolveTaskRef("testproj", ref)
+		if err == nil {
+			t.Errorf("ref %q should not match any task", ref)
+			continue
+		}
+		if !strings.Contains(err.Error(), "task not found") {
+			t.Errorf("ref %q: wrong error: %v", ref, err)
+		}
+	}
+}
+
+func TestResolveTaskRefOverflowNumericSlug(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	if _, err := store.CreateTask("testproj", "Task One", "Brief", "Desc", ""); err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	created, err := store.CreateTask("testproj", "18446744073709551617", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	task, err := store.ResolveTaskRef("testproj", "18446744073709551617")
+	if err != nil {
+		t.Fatalf("ResolveTaskRef: %v", err)
+	}
+	if task.ID != created.ID {
+		t.Errorf("ID mismatch: got %d, want %d", task.ID, created.ID)
+	}
+}
+
+func TestListTasks(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	store.CreateTask("testproj", "Task A", "Brief A", "Desc A", "group/1")
+	store.CreateTask("testproj", "Task B", "Brief B", "Desc B", "group/2")
+	store.CreateTask("testproj", "Task C", "Brief C", "Desc C", "group/1")
+
+	tasks, err := store.ListTasks("testproj", "", "")
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 3 {
+		t.Fatalf("expected 3 tasks, got %d", len(tasks))
+	}
+}
+
+func TestListTasksStateFilter(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	t1, _ := store.CreateTask("testproj", "Task 1", "B", "D", "")
+	t2, _ := store.CreateTask("testproj", "Task 2", "B", "D", "")
+	t3, _ := store.CreateTask("testproj", "Task 3", "B", "D", "")
+
+	store.UpdateTaskStatus(t2.ID, "implemented")
+	store.UpdateTaskStatus(t3.ID, "merged")
+
+	tasks, err := store.ListTasks("testproj", "filed", "")
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].ID != t1.ID {
+		t.Errorf("expected 1 filed task, got %d: %+v", len(tasks), tasks)
+	}
+
+	tasks, err = store.ListTasks("testproj", "implemented", "")
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].ID != t2.ID {
+		t.Errorf("expected 1 implemented task, got %d", len(tasks))
+	}
+}
+
+func TestListTasksGroupFilter(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	store.CreateTask("testproj", "Task A", "B", "D", "group/1")
+	store.CreateTask("testproj", "Task B", "B", "D", "group/1")
+	store.CreateTask("testproj", "Task C", "B", "D", "group/2")
+
+	tasks, err := store.ListTasks("testproj", "", "group/1")
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 2 {
+		t.Errorf("expected 2 tasks in group/1, got %d", len(tasks))
+	}
+	for _, task := range tasks {
+		if task.GroupPath != "group/1" {
+			t.Errorf("task %d has wrong group: %q", task.ID, task.GroupPath)
+		}
+	}
+}
+
+func TestListTasksSortOrder(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	t1, _ := store.CreateTask("testproj", "Task 1", "B", "D", "")
+	t2, _ := store.CreateTask("testproj", "Task 2", "B", "D", "")
+	t3, _ := store.CreateTask("testproj", "Task 3", "B", "D", "")
+
+	store.UpdateTaskStatus(t1.ID, "implemented")
+	store.UpdateTaskStatus(t2.ID, "implemented")
+
+	now := time.Now().Unix()
+	_, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, now-2, t1.ID)
+	if err != nil {
+		t.Fatalf("stamp t1: %v", err)
+	}
+	_, err = store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, now-1, t2.ID)
+	if err != nil {
+		t.Fatalf("stamp t2: %v", err)
+	}
+	_, err = store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, now-3, t3.ID)
+	if err != nil {
+		t.Fatalf("stamp t3: %v", err)
+	}
+
+	tasks, err := store.ListTasks("testproj", "", "")
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 3 {
+		t.Fatalf("expected 3 tasks")
+	}
+	if tasks[0].ID != t2.ID || tasks[1].ID != t1.ID || tasks[2].ID != t3.ID {
+		t.Errorf("wrong sort order: %v", tasks)
+	}
+}
+
+func TestListTasksTiebreakerIDDesc(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	t1, _ := store.CreateTask("testproj", "Task 1", "B", "D", "")
+	t2, _ := store.CreateTask("testproj", "Task 2", "B", "D", "")
+	t3, _ := store.CreateTask("testproj", "Task 3", "B", "D", "")
+
+	now := time.Now().Unix()
+	_, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ?`, now)
+	if err != nil {
+		t.Fatalf("stamp all: %v", err)
+	}
+
+	tasks, err := store.ListTasks("testproj", "", "")
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 3 {
+		t.Fatalf("expected 3 tasks")
+	}
+	if tasks[0].ID != t3.ID || tasks[1].ID != t2.ID || tasks[2].ID != t1.ID {
+		t.Errorf("ties should break by id DESC: %v", tasks)
+	}
+}
+
+func TestUpdateTaskFieldsTitle(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Old Title", "Brief", "Desc", "")
+
+	newTitle := "New Title"
+	err := store.UpdateTaskFields(created.ID, &newTitle, nil, nil)
+	if err != nil {
+		t.Fatalf("UpdateTaskFields: %v", err)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.Title != "New Title" {
+		t.Errorf("title not updated: %q", task.Title)
+	}
+	if task.Slug != "new-title" {
+		t.Errorf("slug not reslugged: %q", task.Slug)
+	}
+}
+
+func TestUpdateTaskFieldsTitleCollision(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	_, _ = store.CreateTask("testproj", "Task One", "B", "D", "")
+	t2, _ := store.CreateTask("testproj", "Task Two", "B", "D", "")
+
+	newTitle := "Task One"
+	err := store.UpdateTaskFields(t2.ID, &newTitle, nil, nil)
+	if err == nil {
+		t.Fatal("expected duplicate slug error")
+	}
+	if !strings.Contains(err.Error(), "duplicate slug") {
+		t.Errorf("wrong error: %v", err)
+	}
+}
+
+func TestUpdateTaskFieldsTitleFallbackToUUID(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Valid Title", "B", "D", "")
+
+	newTitle := "🎉🎊"
+	err := store.UpdateTaskFields(created.ID, &newTitle, nil, nil)
+	if err != nil {
+		t.Fatalf("UpdateTaskFields: %v", err)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.Slug != task.UUID {
+		t.Errorf("slug should fall back to uuid: got %q, want %q", task.Slug, task.UUID)
+	}
+}
+
+func TestUpdateTaskFieldsBrief(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Old Brief", "Desc", "")
+
+	newBrief := "New Brief"
+	err := store.UpdateTaskFields(created.ID, nil, &newBrief, nil)
+	if err != nil {
+		t.Fatalf("UpdateTaskFields: %v", err)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.Brief != "New Brief" {
+		t.Errorf("brief not updated: %q", task.Brief)
+	}
+}
+
+func TestUpdateTaskFieldsGroup(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Desc", "old/group")
+
+	newGroup := "new/group"
+	err := store.UpdateTaskFields(created.ID, nil, nil, &newGroup)
+	if err != nil {
+		t.Fatalf("UpdateTaskFields: %v", err)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.GroupPath != "new/group" {
+		t.Errorf("group not updated: %q", task.GroupPath)
+	}
+}
+
+func TestUpdateTaskFieldsGroupClear(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Desc", "some/group")
+
+	empty := ""
+	err := store.UpdateTaskFields(created.ID, nil, nil, &empty)
+	if err != nil {
+		t.Fatalf("UpdateTaskFields: %v", err)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.GroupPath != "" {
+		t.Errorf("group not cleared: %q", task.GroupPath)
+	}
+}
+
+func TestUpdateTaskFullDesc(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Old Desc", "")
+
+	err := store.UpdateTaskFullDesc(created.ID, "New Full Description")
+	if err != nil {
+		t.Fatalf("UpdateTaskFullDesc: %v", err)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.FullDesc != "New Full Description" {
+		t.Errorf("full_desc not updated: %q", task.FullDesc)
+	}
+}
+
+func TestUpdateTaskStatus(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Desc", "")
+
+	past := time.Now().Add(-10 * time.Second).Unix()
+	_, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, past, created.ID)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	err = store.UpdateTaskStatus(created.ID, "implemented")
+	if err != nil {
+		t.Fatalf("UpdateTaskStatus: %v", err)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.Status != "implemented" {
+		t.Errorf("status not updated: %q", task.Status)
+	}
+	if task.ChangedStatusAt <= past {
+		t.Errorf("changed_status_at not stamped: %d <= %d", task.ChangedStatusAt, past)
+	}
+}
+
+func TestUpdateTaskStatusAnyTransition(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Desc", "")
+
+	store.UpdateTaskStatus(created.ID, "deleted")
+	task, _ := store.GetTaskByID(created.ID)
+	if task.Status != "deleted" {
+		t.Errorf("delete failed: %q", task.Status)
+	}
+
+	store.UpdateTaskStatus(created.ID, "filed")
+	task, _ = store.GetTaskByID(created.ID)
+	if task.Status != "filed" {
+		t.Errorf("resurrect failed: %q", task.Status)
+	}
+}
+
+func TestUpdateTaskBranch(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Desc", "")
+
+	err := store.UpdateTaskBranch(created.ID, "feature/my-branch")
+	if err != nil {
+		t.Fatalf("UpdateTaskBranch: %v", err)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.Branch != "feature/my-branch" {
+		t.Errorf("branch not set: %q", task.Branch)
+	}
+}
+
+func TestRetentionSweepClosedPast14Days(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Full Description", "")
+	store.UpdateTaskStatus(created.ID, "merged")
+
+	// Manually set changed_status_at to 15 days ago
+	past := time.Now().Add(-15 * 24 * time.Hour).Unix()
+	_, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, past, created.ID)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	pruned, err := store.retentionSweep()
+	if err != nil {
+		t.Fatalf("retentionSweep: %v", err)
+	}
+	if pruned != 1 {
+		t.Errorf("expected 1 pruned, got %d", pruned)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.FullDesc != "" {
+		t.Errorf("full_desc not cleared: %q", task.FullDesc)
+	}
+	if task.Brief != "Brief" {
+		t.Errorf("brief should be kept: %q", task.Brief)
+	}
+}
+
+func TestRetentionSweepClosedWithin14Days(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Full Description", "")
+	store.UpdateTaskStatus(created.ID, "merged")
+
+	pruned, err := store.retentionSweep()
+	if err != nil {
+		t.Fatalf("retentionSweep: %v", err)
+	}
+	if pruned != 0 {
+		t.Errorf("expected 0 pruned, got %d", pruned)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.FullDesc != "Full Description" {
+		t.Errorf("full_desc should be kept: %q", task.FullDesc)
+	}
+}
+
+func TestRetentionSweepOpenTasksUntouched(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Full Description", "")
+	// Keep as filed (open state)
+
+	past := time.Now().Add(-15 * 24 * time.Hour).Unix()
+	_, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, past, created.ID)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	pruned, err := store.retentionSweep()
+	if err != nil {
+		t.Fatalf("retentionSweep: %v", err)
+	}
+	if pruned != 0 {
+		t.Errorf("expected 0 pruned, got %d", pruned)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.FullDesc != "Full Description" {
+		t.Errorf("open task full_desc should be kept: %q", task.FullDesc)
+	}
+}
+
+func TestRetentionSweepIdempotent(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Full Description", "")
+	store.UpdateTaskStatus(created.ID, "merged")
+
+	past := time.Now().Add(-15 * 24 * time.Hour).Unix()
+	_, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, past, created.ID)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	pruned1, err := store.retentionSweep()
+	if err != nil {
+		t.Fatalf("first sweep: %v", err)
+	}
+	pruned2, err := store.retentionSweep()
+	if err != nil {
+		t.Fatalf("second sweep: %v", err)
+	}
+
+	if pruned1 != 1 {
+		t.Errorf("first sweep: expected 1, got %d", pruned1)
+	}
+	if pruned2 != 0 {
+		t.Errorf("second sweep: expected 0, got %d", pruned2)
+	}
+}
+
+func TestRetentionSweepRunsOnOpenStore(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "test.db")
+
+	store, _, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Full Description", "")
+	store.UpdateTaskStatus(created.ID, "merged")
+	past := time.Now().Add(-15 * 24 * time.Hour).Unix()
+	_, err = store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, past, created.ID)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	store.Close()
+
+	store2, pruned, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore second: %v", err)
+	}
+	defer store2.Close()
+
+	if pruned != 1 {
+		t.Errorf("expected 1 pruned on open, got %d", pruned)
+	}
+
+	task, _ := store2.GetTaskByID(created.ID)
+	if task.FullDesc != "" {
+		t.Errorf("full_desc should be cleared: %q", task.FullDesc)
+	}
+}
+
+func TestPruneTasksExplicit(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Full Description", "")
+
+	count, err := store.PruneTasks([]int64{created.ID})
+	if err != nil {
+		t.Fatalf("PruneTasks: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("expected 1 pruned, got %d", count)
+	}
+
+	count, err = store.PruneTasks([]int64{created.ID})
+	if err != nil {
+		t.Fatalf("re-PruneTasks: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("re-prune of empty row should count 0, got %d", count)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.FullDesc != "" {
+		t.Errorf("full_desc not cleared: %q", task.FullDesc)
+	}
+	if task.Brief != "Brief" {
+		t.Errorf("brief should be kept: %q", task.Brief)
+	}
+}
+
+func TestPruneTasksCountsOnlyNonEmptyRows(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	withDesc, err := store.CreateTask("testproj", "With Desc", "Brief", "Full Description", "")
+	if err != nil {
+		t.Fatalf("CreateTask withDesc: %v", err)
+	}
+	emptyDesc, err := store.CreateTask("testproj", "Empty Desc", "Brief", "", "")
+	if err != nil {
+		t.Fatalf("CreateTask emptyDesc: %v", err)
+	}
+
+	count, err := store.PruneTasks([]int64{withDesc.ID, emptyDesc.ID})
+	if err != nil {
+		t.Fatalf("PruneTasks: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("expected 1 pruned (only non-empty rows counted), got %d", count)
+	}
+
+	count, err = store.PruneTasks([]int64{withDesc.ID, emptyDesc.ID})
+	if err != nil {
+		t.Fatalf("re-PruneTasks: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("re-prune should count 0, got %d", count)
+	}
+}
+
+func TestPruneTasksNoArgsRunsSweep(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Full Description", "")
+	store.UpdateTaskStatus(created.ID, "merged")
+	past := time.Now().Add(-15 * 24 * time.Hour).Unix()
+	_, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, past, created.ID)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	count, err := store.PruneTasks(nil)
+	if err != nil {
+		t.Fatalf("PruneTasks: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("expected 1 pruned, got %d", count)
+	}
+}
+
+func TestGetDistinctGroupPaths(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	store.CreateTask("testproj", "Task 1", "B", "D", "group/a")
+	store.CreateTask("testproj", "Task 2", "B", "D", "group/b")
+	store.CreateTask("testproj", "Task 3", "B", "D", "group/a")
+	store.CreateTask("testproj", "Task 4", "B", "D", "")
+
+	groups, err := store.GetDistinctGroupPaths("testproj")
+	if err != nil {
+		t.Fatalf("GetDistinctGroupPaths: %v", err)
+	}
+	if len(groups) != 2 {
+		t.Errorf("expected 2 groups, got %d: %v", len(groups), groups)
+	}
+	if groups[0] != "group/a" || groups[1] != "group/b" {
+		t.Errorf("unexpected groups: %v", groups)
+	}
+}
+
+func TestGetProjectTaskCounts(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	store.CreateTask("testproj", "Task 1", "B", "D", "")
+	store.CreateTask("testproj", "Task 2", "B", "D", "")
+	t3, _ := store.CreateTask("testproj", "Task 3", "B", "D", "")
+	t4, _ := store.CreateTask("testproj", "Task 4", "B", "D", "")
+
+	store.UpdateTaskStatus(t3.ID, "merged")
+	store.UpdateTaskStatus(t4.ID, "deleted")
+
+	open, closed, err := store.GetProjectTaskCounts("testproj")
+	if err != nil {
+		t.Fatalf("GetProjectTaskCounts: %v", err)
+	}
+	if open != 2 {
+		t.Errorf("open: got %d, want 2", open)
+	}
+	if closed != 2 {
+		t.Errorf("closed: got %d, want 2", closed)
+	}
+}
+
+func TestGetProjectRepoPath(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+
+	path, err := store.GetProjectRepoPath("testproj")
+	if err != nil {
+		t.Fatalf("GetProjectRepoPath: %v", err)
+	}
+	if path != "/path/to/repo" {
+		t.Errorf("got %q, want %q", path, "/path/to/repo")
+	}
+}
+
+func TestGetProjectRepoPathEmpty(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("nonrepo", "")
+
+	_, err := store.GetProjectRepoPath("nonrepo")
+	if err == nil {
+		t.Fatal("expected error for empty repo_path")
+	}
+	if !strings.Contains(err.Error(), "no repo registered for project") {
+		t.Errorf("wrong error: %v", err)
+	}
+}
+
+func TestOpenStoreReadOnly(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "test.db")
+
+	store, _, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	store.RegisterProject("testproj", "/path/to/repo")
+	store.CreateTask("testproj", "Title", "Brief", "Desc", "")
+	store.Close()
+
+	roStore, err := OpenStoreReadOnly(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStoreReadOnly: %v", err)
+	}
+	defer roStore.Close()
+
+	tasks, err := roStore.ListTasks("testproj", "", "")
+	if err != nil {
+		t.Fatalf("ListTasks on readonly: %v", err)
+	}
+	if len(tasks) != 1 {
+		t.Errorf("expected 1 task, got %d", len(tasks))
+	}
+}
+
+func TestSlugify(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"Simple Title", "simple-title"},
+		{"UPPERCASE", "uppercase"},
+		{"Title with  spaces", "title-with-spaces"},
+		{"Special!@#$Chars", "specialchars"},
+		{"---leading-dashes---", "leading-dashes"},
+		{"trailing-dashes---", "trailing-dashes"},
+		{strings.Repeat("a", 70), strings.Repeat("a", 64)},
+		{"🎉🎊", ""},
+		{"Mixed 测试 Title", "mixed-title"},
+		{"123 Numbers 456", "123-numbers-456"},
+		{"", ""},
+	}
+
+	for _, tc := range tests {
+		result := slugify(tc.input)
+		if result != tc.expected {
+			t.Errorf("slugify(%q) = %q, want %q", tc.input, result, tc.expected)
+		}
+	}
+}
+
+func TestGenerateUUID(t *testing.T) {
+	uuid1 := generateUUID()
+	uuid2 := generateUUID()
+
+	if uuid1 == "" || uuid2 == "" {
+		t.Fatal("uuid should not be empty")
+	}
+	if uuid1 == uuid2 {
+		t.Error("uuids should be unique")
+	}
+	if len(uuid1) != 36 || len(uuid2) != 36 {
+		t.Errorf("uuid length: %d, %d", len(uuid1), len(uuid2))
+	}
+	parts1 := strings.Split(uuid1, "-")
+	parts2 := strings.Split(uuid2, "-")
+	if len(parts1) != 5 || len(parts2) != 5 {
+		t.Errorf("uuid format: %s, %s", uuid1, uuid2)
+	}
+}
+
+func TestConcurrentStoreAccess(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+
+	done := make(chan bool, 10)
+	for i := 0; i < 10; i++ {
+		go func(n int) {
+			title := fmt.Sprintf("Task %d", n)
+			_, err := store.CreateTask("testproj", title, "B", "D", "")
+			if err != nil {
+				t.Errorf("CreateTask %d: %v", n, err)
+			}
+			done <- true
+		}(i)
+	}
+
+	for i := 0; i < 10; i++ {
+		<-done
+	}
+
+	tasks, err := store.ListTasks("testproj", "", "")
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 10 {
+		t.Errorf("expected 10 tasks, got %d", len(tasks))
+	}
+}
+
+var _ = sql.ErrNoRows // ensure sql is used

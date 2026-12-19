@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS projects (
 
 CREATE TABLE IF NOT EXISTS tasks (
   id               INTEGER PRIMARY KEY,
+  uuid             TEXT NOT NULL,             -- generated at insert; slug fallback for titles with no ASCII alphanumerics
   project          TEXT NOT NULL REFERENCES projects(name),
   slug             TEXT NOT NULL,             -- unique per project
   title            TEXT NOT NULL,
@@ -44,7 +45,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_project_slug ON tasks(project, slug)
 ```
 labyrinth [-v | --version]
 labyrinth init
-labyrinth new <title> [--brief <text>] [-p <project>]
+labyrinth new <title> --brief <text> --desc <text> [-p <project>]
 labyrinth list [-s <state>] [--json] [-p <project>]
 labyrinth projects [--json]
 labyrinth show <task> [--json]
@@ -63,12 +64,12 @@ labyrinth grade [task] [-d | --default | -b | --branch <ref>] [--json]
 - `-v`, `--version`, or the `version` subcommand print the version and exit; position-0 `-v` short-circuits before subcommand parsing.
 
 - `init` registers the project from the current repo root (`git rev-parse --show-toplevel` → name + `repo_path`), idempotent.
-- `new` inserts a row: slug derived from the title (lowercase kebab-case, ASCII-only — non-ASCII dropped, spaces → `-`, runs collapsed, ≤ 64 chars; duplicate slug → hard error), `date_filed` = now, status `filed`; auto-registers the project from the current repo root when missing; `--brief` fills the brief.
+- `new` inserts a row: title, `--brief`, and `--desc` are all required (missing → usage error); a uuid is generated at insert and stored in the `uuid` column; slug derived from the title (lowercase kebab-case, ASCII-only — non-ASCII dropped, spaces → `-`, runs collapsed, ≤ 64 chars), an empty derivation (title with no ASCII alphanumerics) falls back to the task's bare uuid; duplicate slug → hard error; `date_filed` = now, status `filed`; auto-registers the project from the current repo root when missing; `--desc` fills `full_desc`.
 - `list` prints a table: `ID␣│␣STATUS␣│␣SLUG␣│␣CHANGED` (changed-status date), sorted by `changed_status_at` desc; `-s` filters.
 - `projects` prints a table: `PROJECT␣│␣OPEN␣│␣CLOSED` task counts.
 - `show` prints all fields including `full_desc`.
 - `set` updates title/brief in place (reslugs on title change, collision-checked).
-- `edit` opens `full_desc` in `$EDITOR`; `$EDITOR` unset → clean error; `new` leaves `full_desc` empty.
+- `edit` opens `full_desc` in `$EDITOR`; `$EDITOR` unset → clean error.
 - `state` sets the status and stamps `changed_status_at`; any transition is legal (resurrecting a `deleted` task included); unknown state → usage error.
 - `attach <task> <branch-ref>` binds any branch name: sets the `branch` column (ref must exist in the project's registered repo); not a status change, never stamps.
 - `defer`, `delete`, `index` are status transitions (`deferred`, `deleted`, `indexed` respectively) stamping `changed_status_at`; `delete` never removes the row.
