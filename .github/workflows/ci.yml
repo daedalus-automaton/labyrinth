@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [thread]
   pull_request:
     # labeled/unlabeled so the release-label check re-runs when labels change
     types: [opened, synchronize, reopened, labeled, unlabeled]
@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Require a release level (branch prefix, else label)
-        # no-op on master pushes: the step is skipped and the job succeeds,
+        # no-op on thread pushes: the step is skipped and the job succeeds,
         # so the downstream needs chain is not broken
         if: github.event_name == 'pull_request'
         env:
@@ -67,10 +67,10 @@ jobs:
           echo "total coverage: $pct%"
           echo "pct=$pct" >> "$GITHUB_OUTPUT"
 
-  # After master is green: tag the tested code with the next version. The
+  # After thread is green: tag the tested code with the next version. The
   # bump level is the merged PR's branch prefix (patch/minor/major), falling
   # back to its release label (patch for a push that is not a PR merge).
-  # Only tags are pushed — master is protected
+  # Only tags are pushed — thread is protected
   # and receives no release commits — and the bot's GITHUB_TOKEN push never
   # triggers workflows, so the loop does not feed itself.
   release:
@@ -165,7 +165,7 @@ jobs:
           fi
           # -f: on a fresh orphan branch every file is a staged add (no HEAD),
           # so git rm refuses to discard them without it. Nothing is lost —
-          # the content is already committed on master.
+          # the content is already committed on thread.
           git rm -rfq --ignore-unmatch .
 
           color=$(awk -v p="$COVERAGE" 'BEGIN { print (p >= 80) ? "brightgreen" : (p >= 60) ? "yellow" : "red" }')
@@ -180,6 +180,6 @@ jobs:
           else
             git commit -m "coverage: $COVERAGE%"
             # The badge is fully generated, so losing a race with a concurrent
-            # master merge is fine — take the branch rather than fail the run.
+            # thread merge is fine — take the branch rather than fail the run.
             git push --force-with-lease origin badges
           fi
