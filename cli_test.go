@@ -101,6 +101,66 @@ func TestCLIHelp(t *testing.T) {
 	}
 }
 
+func TestREADMEUsageMatchesHelp(t *testing.T) {
+	data, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+	block, ok := readmeUsageBlock(string(data))
+	if !ok {
+		t.Fatal("no fenced code block found under '## Usage' heading in README.md")
+	}
+
+	var buf bytes.Buffer
+	printUsageTo(&buf)
+	usage, ok := usageLinesFromHelp(buf.String())
+	if !ok {
+		t.Fatalf("printUsageTo output missing 'run' footer line: %q", buf.String())
+	}
+
+	want := strings.Join(usage, "\n")
+	if block != want {
+		t.Errorf("README '## Usage' block does not match printUsageTo output\n--- README ---\n%s\n--- printUsageTo ---\n%s", block, want)
+	}
+}
+
+func readmeUsageBlock(readme string) (string, bool) {
+	var underHeading, inBlock bool
+	var block []string
+	for _, line := range strings.Split(readme, "\n") {
+		if inBlock {
+			if line == "```" {
+				return strings.Join(block, "\n"), true
+			}
+			block = append(block, line)
+			continue
+		}
+		if underHeading && line == "```" {
+			inBlock = true
+			continue
+		}
+		if line == "## Usage" {
+			underHeading = true
+		}
+	}
+	return "", false
+}
+
+func usageLinesFromHelp(out string) ([]string, bool) {
+	var lines []string
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		line = strings.TrimPrefix(strings.TrimLeft(line, " "), "usage: ")
+		if line == "" {
+			continue
+		}
+		if line == "run 'labyrinth help' for this message" {
+			return lines, true
+		}
+		lines = append(lines, line)
+	}
+	return nil, false
+}
+
 func TestCLIHelpShort(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 

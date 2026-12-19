@@ -44,23 +44,25 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_project_slug ON tasks(project, slug)
 ## Usage
 
 ```
-labyrinth [-v | --version]
+labyrinth [-v | --version] [-h | --help]
 labyrinth init
 labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--group <path>]
 labyrinth list [-s <state>] [--json] [-p <project>] [--group <path>]
 labyrinth projects [--json]
-labyrinth show <task> [--json]
-labyrinth set <task> [--title <t>] [--brief <b>] [--group <path>]
-labyrinth edit <task>
-labyrinth state <task> <filed|implemented|merged|indexed|deleted|deferred>
-labyrinth attach <task> <branch-ref>
-labyrinth defer <task>
-labyrinth delete <task>
-labyrinth index <task>
-labyrinth prune [<task>…]
+labyrinth show <task> [--json] [-p <project>]
+labyrinth set <task> [--title <t>] [--brief <b>] [--group <path>] [-p <project>]
+labyrinth edit <task> [-p <project>]
+labyrinth state <task> <filed|implemented|merged|indexed|deleted|deferred> [-p <project>]
+labyrinth attach <task> <branch-ref> [-p <project>]
+labyrinth defer <task> [-p <project>]
+labyrinth delete <task> [-p <project>]
+labyrinth index <task> [-p <project>]
+labyrinth prune [<task>...] [-p <project>]
 labyrinth branches [-p <project>]
-labyrinth grade [task] [-d | --default | -b | --branch <ref>] [--json]
+labyrinth grade [task...] [-d | --default | -b | --branch <ref>] [--json] [-p <project>]
 labyrinth completions <bash|zsh|fish>
+labyrinth version
+labyrinth help
 ```
 
 - `-v`, `--version`, or the `version` subcommand print the version and exit; position-0 `-v` short-circuits before subcommand parsing.
