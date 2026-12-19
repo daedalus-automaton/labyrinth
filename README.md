@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   status           TEXT NOT NULL DEFAULT 'filed',
   branch           TEXT,                      -- set by `attach`; grading input
   date_filed       INTEGER NOT NULL,          -- unix seconds
-  changed_status_at INTEGER NOT NULL          -- unix seconds, updated on every status change
+  changed_status_at INTEGER NOT NULL,          -- unix seconds, updated on every status change
+  group_path       TEXT NOT NULL DEFAULT ''   -- group path; '' = ungrouped
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_project_slug ON tasks(project, slug);
 ```
@@ -45,11 +46,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_project_slug ON tasks(project, slug)
 ```
 labyrinth [-v | --version]
 labyrinth init
-labyrinth new <title> --brief <text> --desc <text> [-p <project>]
-labyrinth list [-s <state>] [--json] [-p <project>]
+labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--group <path>]
+labyrinth list [-s <state>] [--json] [-p <project>] [--group <path>]
 labyrinth projects [--json]
 labyrinth show <task> [--json]
-labyrinth set <task> [--title <t>] [--brief <b>]
+labyrinth set <task> [--title <t>] [--brief <b>] [--group <path>]
 labyrinth edit <task>
 labyrinth state <task> <filed|implemented|merged|indexed|deleted|deferred>
 labyrinth attach <task> <branch-ref>
@@ -59,16 +60,17 @@ labyrinth index <task>
 labyrinth prune [<task>…]
 labyrinth branches [-p <project>]
 labyrinth grade [task] [-d | --default | -b | --branch <ref>] [--json]
+labyrinth completions <bash|zsh|fish>
 ```
 
 - `-v`, `--version`, or the `version` subcommand print the version and exit; position-0 `-v` short-circuits before subcommand parsing.
 
 - `init` registers the project from the current repo root (`git rev-parse --show-toplevel` → name + `repo_path`), idempotent.
-- `new` inserts a row: title, `--brief`, and `--desc` are all required (missing → usage error); a uuid is generated at insert and stored in the `uuid` column; slug derived from the title (lowercase kebab-case, ASCII-only — non-ASCII dropped, spaces → `-`, runs collapsed, ≤ 64 chars), an empty derivation (title with no ASCII alphanumerics) falls back to the task's bare uuid; duplicate slug → hard error; `date_filed` = now, status `filed`; auto-registers the project from the current repo root when missing; `--desc` fills `full_desc`.
-- `list` prints a table: `ID␣│␣STATUS␣│␣SLUG␣│␣CHANGED` (changed-status date), sorted by `changed_status_at` desc; `-s` filters.
+- `new` inserts a row: title, `--brief`, and `--desc` are all required (missing → usage error); a uuid is generated at insert and stored in the `uuid` column; slug derived from the title (lowercase kebab-case, ASCII-only — non-ASCII dropped, spaces → `-`, runs collapsed, ≤ 64 chars), an empty derivation (title with no ASCII alphanumerics) falls back to the task's bare uuid; duplicate slug → hard error; `date_filed` = now, status `filed`; auto-registers the project from the current repo root when missing; `--desc` fills `full_desc`; `--group` sets `group_path` (default `''`, ungrouped).
+- `list` prints a table: `ID␣│␣STATUS␣│␣GROUP␣│␣SLUG␣│␣CHANGED` (changed-status date), sorted by `changed_status_at` desc; `-s` filters by state; `-g`/`--group` filters by exact `group_path` match.
 - `projects` prints a table: `PROJECT␣│␣OPEN␣│␣CLOSED` task counts.
 - `show` prints all fields including `full_desc`.
-- `set` updates title/brief in place (reslugs on title change, collision-checked).
+- `set` updates title/brief/group in place (reslugs on title change, collision-checked); `--group -` clears the group.
 - `edit` opens `full_desc` in `$EDITOR`; `$EDITOR` unset → clean error.
 - `state` sets the status and stamps `changed_status_at`; any transition is legal (resurrecting a `deleted` task included); unknown state → usage error.
 - `attach <task> <branch-ref>` binds any branch name: sets the `branch` column (ref must exist in the project's registered repo); not a status change, never stamps.
@@ -77,6 +79,7 @@ labyrinth grade [task] [-d | --default | -b | --branch <ref>] [--json]
 - `branches` lists the project repo's local branches with their bound task, if any — unbound branches are the dangling work.
 - `grade` verifies tasks in `filed`/`implemented` state that have a resolvable branch; closed states are never re-graded. Git inspection runs against the project's registered repo, so `-p <project>` works from anywhere. On verified merge it sets `status = merged` and stamps `changed_status_at`. Unverifiable (pruned tip) tasks are reported and left untouched — never auto-merged.
 - `--json` on `list`/`projects`/`show`/`grade` emits the same data as one JSON document — the machine face, kept in lockstep with the tables by goldens.
+- `completions <bash|zsh|fish>` emits the completion script for that shell (source it in the shell rc); the hidden `__complete <shell> <args…>` subcommand is the internal protocol those scripts call back into and is not part of the public face. Both open the store read-only and skip the retention sweep.
 - Task reference: id, slug, or unique slug prefix; ambiguity → error listing candidates.
 - Project resolution, every command: `-p <name>` if given, else the repo-root basename of the current folder (`git rev-parse --show-toplevel`). Resolved and registered → the command operates on it; resolved but unregistered → error `unknown project: <name> — run labyrinth init in the repo, or pass -p <project>`; not a repo and no `-p` → error `no project: run labyrinth init inside a repo, or pass -p <project>`.
 - `-p <project>` with an unregistered project errors as above; projects registered with `repo_path = ''` (non-repo) error `no repo registered for project: <name>` on `attach`/`branches`/`grade` — state commands work.
@@ -104,15 +107,15 @@ Targets: default baseline `master`, integration `develop` falling back to baseli
 
 ## Implementation layout
 
-Single flat Go package, binary `labyrinth`, module root = repo root: `main.go` (subcommand dispatch, version var + `-v`/`version` short-circuit, exit codes), `config.go` (config load), `store.go` (SQLite open + schema creation, project registry, task CRUD, status transitions with `changed_status_at` stamping, retention sweep, task-reference resolution; driver `modernc.org/sqlite` — pure Go, no cgo; WAL + busy_timeout), `git.go` (plumbing: for-each-ref, contains, merge-base, diff, merge-file, find-object, rev-parse), `grade.go` (branch resolution, squash grading, memo map), `report.go` (pure renderers, table + JSON faces for list/show/projects/branches/grade output), `Makefile` (`build` ldflags-stamped, `install`, `test` -race), `*_test.go` (tempfile-DB fixtures, fixture git repos in `t.TempDir()`, golden CLI-output tests both faces, unit tests for slug derivation, transitions, retention-sweep boundaries and non-target protection, grading corners).
+Single flat Go package `labyrinth` at the module root (library), binary entry `cmd/labyrinth/main.go` (`package main`, `os.Exit(labyrinth.Main())`): `main.go` (subcommand dispatch, `version` var + `-v`/`version` short-circuit, exit codes), `config.go` (config load), `store.go` (SQLite open + schema creation, project registry, task CRUD, status transitions with `changed_status_at` stamping, retention sweep, task-reference resolution; driver `modernc.org/sqlite` — pure Go, no cgo; WAL + busy_timeout), `git.go` (plumbing: for-each-ref, contains, merge-base, diff, merge-file, find-object, rev-parse), `grade.go` (branch resolution, squash grading, memo map), `report.go` (pure renderers, table + JSON faces for list/show/projects/branches/grade output), `complete.go` (completion scripts for bash/zsh/fish + the hidden `__complete` protocol, read-only store), `Makefile` (`build` ldflags-stamped, `install`, `test` -race), `*_test.go` (tempfile-DB fixtures, fixture git repos in `t.TempDir()`, golden CLI-output tests both faces, unit tests for slug derivation, transitions, retention-sweep boundaries and non-target protection, grading corners).
 
 ## Build & release
 
-- Version wiring: `main.go` holds `var version = "(devel)"`; `make build` stamps it with the most recent git tag via `go build -ldflags "-X main.version=$$(git describe --tags --abbrev=0 2>/dev/null)"` — a plain `go build`/`go install` (no tags) reports `(devel)`.
-- `make install` runs `go install .` from the repo root; releases are git tags (`vX.Y.Z`) — the next `make build`/`make install` picks the newest tag up.
+- Version wiring: the library `main.go` holds `var version = "(devel)"`; `make build` stamps it with the most recent git tag via `go build -ldflags "-X labyrinth.version=$$(git describe --tags --abbrev=0 2>/dev/null)"` — a plain `go build`/`go install` (no tags) reports `(devel)`.
+- `make install` runs `go install ./cmd/labyrinth` from the repo root; releases are git tags (`vX.Y.Z`) — the next `make build`/`make install` picks the newest tag up.
 - `make test` runs `go test -race -count=1 ./...` (uncached, race-true).
 - `-v`/`version` output: the stamped version, or `(devel)`.
 
 ## Verification
 
-`go build -o /dev/null ./...`, `go test ./...`, `go vet ./...`; golden tests pin every command's output; `grep -ri 'daedalus\|temporal' --include='*.go' --include='*.md' .` finds nothing.
+`go build -o /dev/null ./...`, `go test ./...`, `go vet ./...`; golden tests pin every command's output.
