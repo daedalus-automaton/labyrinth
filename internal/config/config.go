@@ -1,4 +1,4 @@
-package labyrinth
+package config
 
 import (
 	"os"

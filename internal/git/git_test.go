@@ -1,7 +1,8 @@
-package labyrinth
+package git_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	"github.com/daedalus-garage/labyrinth/internal/git"
 )
 
 func TestForEachRef(t *testing.T) {
@@ -32,7 +33,7 @@ func TestForEachRef(t *testing.T) {
 		t.Fatalf("createBranch: %v", err)
 	}
 
-	refs, err := ForEachRef(ctx, repoPath)
+	refs, err := git.ForEachRef(ctx, repoPath)
 	if err != nil {
 		t.Fatalf("ForEachRef: %v", err)
 	}
@@ -81,7 +82,7 @@ func TestForEachRefEmptyRepo(t *testing.T) {
 		}
 	}
 
-	refs, err := ForEachRef(ctx, repoPath)
+	refs, err := git.ForEachRef(ctx, repoPath)
 	if err != nil {
 		t.Fatalf("ForEachRef: %v", err)
 	}
@@ -121,7 +122,7 @@ func TestGetBranchesContaining(t *testing.T) {
 		t.Fatalf("checkout master: %v", err)
 	}
 
-	branches, err := GetBranchesContaining(ctx, repoPath, tipSHA)
+	branches, err := git.GetBranchesContaining(ctx, repoPath, tipSHA)
 	if err != nil {
 		t.Fatalf("GetBranchesContaining: %v", err)
 	}
@@ -134,7 +135,7 @@ func TestGetBranchesContaining(t *testing.T) {
 		t.Fatalf("merge: %v", err)
 	}
 
-	branches, err = GetBranchesContaining(ctx, repoPath, tipSHA)
+	branches, err = git.GetBranchesContaining(ctx, repoPath, tipSHA)
 	if err != nil {
 		t.Fatalf("GetBranchesContaining: %v", err)
 	}
@@ -157,7 +158,7 @@ func TestMergeBaseIsAncestor(t *testing.T) {
 		t.Fatalf("initGitRepo: %v", err)
 	}
 
-	baseSHA, err := RevParse(ctx, repoPath, "master")
+	baseSHA, err := git.RevParse(ctx, repoPath, "master")
 	if err != nil {
 		t.Fatalf("RevParse master: %v", err)
 	}
@@ -177,12 +178,12 @@ func TestMergeBaseIsAncestor(t *testing.T) {
 		t.Fatalf("commit: %v", err)
 	}
 
-	tipSHA, err := RevParse(ctx, repoPath, "feature/ancestor")
+	tipSHA, err := git.RevParse(ctx, repoPath, "feature/ancestor")
 	if err != nil {
 		t.Fatalf("RevParse tip: %v", err)
 	}
 
-	isAncestor, err := MergeBaseIsAncestor(ctx, repoPath, baseSHA, tipSHA)
+	isAncestor, err := git.MergeBaseIsAncestor(ctx, repoPath, baseSHA, tipSHA)
 	if err != nil {
 		t.Fatalf("MergeBaseIsAncestor: %v", err)
 	}
@@ -190,7 +191,7 @@ func TestMergeBaseIsAncestor(t *testing.T) {
 		t.Error("base should be ancestor of tip")
 	}
 
-	isAncestor, err = MergeBaseIsAncestor(ctx, repoPath, tipSHA, baseSHA)
+	isAncestor, err = git.MergeBaseIsAncestor(ctx, repoPath, tipSHA, baseSHA)
 	if err != nil {
 		t.Fatalf("MergeBaseIsAncestor reverse: %v", err)
 	}
@@ -209,7 +210,7 @@ func TestDiffNameOnly(t *testing.T) {
 		t.Fatalf("initGitRepo: %v", err)
 	}
 
-	baseSHA, err := RevParse(ctx, repoPath, "master")
+	baseSHA, err := git.RevParse(ctx, repoPath, "master")
 	if err != nil {
 		t.Fatalf("RevParse master: %v", err)
 	}
@@ -229,12 +230,12 @@ func TestDiffNameOnly(t *testing.T) {
 		t.Fatalf("commit: %v", err)
 	}
 
-	tipSHA, err := RevParse(ctx, repoPath, "feature/diff")
+	tipSHA, err := git.RevParse(ctx, repoPath, "feature/diff")
 	if err != nil {
 		t.Fatalf("RevParse tip: %v", err)
 	}
 
-	paths, err := DiffNameOnly(ctx, repoPath, baseSHA, tipSHA)
+	paths, err := git.DiffNameOnly(ctx, repoPath, baseSHA, tipSHA)
 	if err != nil {
 		t.Fatalf("DiffNameOnly: %v", err)
 	}
@@ -271,7 +272,7 @@ func TestShowBlob(t *testing.T) {
 		t.Fatalf("commit: %v", err)
 	}
 
-	blob, err := ShowBlob(ctx, repoPath, "master", "test.txt")
+	blob, err := git.ShowBlob(ctx, repoPath, "master", "test.txt")
 	if err != nil {
 		t.Fatalf("ShowBlob: %v", err)
 	}
@@ -290,7 +291,7 @@ func TestRevParse(t *testing.T) {
 		t.Fatalf("initGitRepo: %v", err)
 	}
 
-	sha, err := RevParse(ctx, repoPath, "master")
+	sha, err := git.RevParse(ctx, repoPath, "master")
 	if err != nil {
 		t.Fatalf("RevParse: %v", err)
 	}
@@ -309,7 +310,7 @@ func TestGetDefaultBranch(t *testing.T) {
 		t.Fatalf("initGitRepo: %v", err)
 	}
 
-	branch, err := GetDefaultBranch(ctx, repoPath)
+	branch, err := git.GetDefaultBranch(ctx, repoPath)
 	if err != nil {
 		t.Fatalf("GetDefaultBranch: %v", err)
 	}
@@ -328,7 +329,7 @@ func TestBranchExists(t *testing.T) {
 		t.Fatalf("initGitRepo: %v", err)
 	}
 
-	exists, err := BranchExists(ctx, repoPath, "master")
+	exists, err := git.BranchExists(ctx, repoPath, "master")
 	if err != nil {
 		t.Fatalf("BranchExists: %v", err)
 	}
@@ -336,7 +337,7 @@ func TestBranchExists(t *testing.T) {
 		t.Error("master should exist")
 	}
 
-	exists, err = BranchExists(ctx, repoPath, "nonexistent")
+	exists, err = git.BranchExists(ctx, repoPath, "nonexistent")
 	if err != nil {
 		t.Fatalf("BranchExists: %v", err)
 	}
@@ -384,7 +385,7 @@ func createCommitForGitTest(ctx context.Context, repoPath, message, fileName, co
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git commit: %w: %s", err, string(out))
 	}
-	return RevParse(ctx, repoPath, "HEAD")
+	return git.RevParse(ctx, repoPath, "HEAD")
 }
 
 func createBranchForGitTest(ctx context.Context, repoPath, branchName, startPoint string) error {
@@ -414,6 +415,95 @@ func mergeBranchForGitTest(ctx context.Context, repoPath, branchName, message st
 	return nil
 }
 
-var _ = exec.CommandContext
-var _ = fmt.Errorf
-var _ = strings.Join
+func TestMergeBase(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	repoPath := filepath.Join(tmpDir, "repo")
+
+	err := initGitRepoForGitTest(repoPath)
+	if err != nil {
+		t.Fatalf("initGitRepo: %v", err)
+	}
+
+	if err := createBranchForGitTest(ctx, repoPath, "feature/base", "master"); err != nil {
+		t.Fatalf("createBranch: %v", err)
+	}
+	if err := checkoutBranchForGitTest(ctx, repoPath, "feature/base"); err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	if _, err := createCommitForGitTest(ctx, repoPath, "Work", "feature.txt", "work"); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if err := checkoutBranchForGitTest(ctx, repoPath, "master"); err != nil {
+		t.Fatalf("checkout master: %v", err)
+	}
+	if _, err := createCommitForGitTest(ctx, repoPath, "Master work", "master.txt", "master"); err != nil {
+		t.Fatalf("master commit: %v", err)
+	}
+
+	mb, err := git.MergeBase(ctx, repoPath, "feature/base", "master")
+	if err != nil {
+		t.Fatalf("MergeBase: %v", err)
+	}
+	if len(mb) != 40 {
+		t.Errorf("merge-base SHA length: got %d, want 40", len(mb))
+	}
+	for _, ref := range []string{"feature/base", "master"} {
+		isAncestor, err := git.MergeBaseIsAncestor(ctx, repoPath, mb, ref)
+		if err != nil {
+			t.Fatalf("MergeBaseIsAncestor(%s): %v", ref, err)
+		}
+		if !isAncestor {
+			t.Errorf("merge base should be an ancestor of %s", ref)
+		}
+	}
+}
+
+func TestMergeFile(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	repoPath := filepath.Join(tmpDir, "repo")
+
+	err := initGitRepoForGitTest(repoPath)
+	if err != nil {
+		t.Fatalf("initGitRepo: %v", err)
+	}
+
+	merged, err := git.MergeFile(ctx, repoPath, "a\nb\nc\n", "a\nbranch\nc\n", "a\nb\nc\n")
+	if err != nil {
+		t.Fatalf("MergeFile clean: %v", err)
+	}
+	if merged != "a\nbranch\nc\n" {
+		t.Errorf("clean merge result: got %q, want %q", merged, "a\nbranch\nc\n")
+	}
+
+	_, err = git.MergeFile(ctx, repoPath, "x\n", "y\n", "z\n")
+	if err == nil {
+		t.Error("conflicting merge should fail")
+	}
+}
+
+func TestExitCode(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	repoPath := filepath.Join(tmpDir, "repo")
+
+	err := initGitRepoForGitTest(repoPath)
+	if err != nil {
+		t.Fatalf("initGitRepo: %v", err)
+	}
+
+	_, err = git.RevParse(ctx, repoPath, "refs/heads/nonexistent")
+	if err == nil {
+		t.Fatal("expected error for missing ref")
+	}
+	if got := git.ExitCode(err); got != 128 {
+		t.Errorf("ExitCode for missing ref: got %d, want 128", got)
+	}
+	if got := git.ExitCode(nil); got != -1 {
+		t.Errorf("ExitCode(nil): got %d, want -1", got)
+	}
+	if got := git.ExitCode(errors.New("boom")); got != -1 {
+		t.Errorf("ExitCode(non-exit error): got %d, want -1", got)
+	}
+}

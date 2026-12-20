@@ -1,4 +1,4 @@
-package labyrinth
+package complete_test
 
 import (
 	"bytes"
@@ -11,15 +11,16 @@ import (
 	"strings"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	"github.com/daedalus-garage/labyrinth/internal/complete"
+	lstore "github.com/daedalus-garage/labyrinth/internal/store"
 )
 
-func newTestStoreWithTasks(t *testing.T) (*Store, string) {
+func newTestStoreWithTasks(t *testing.T) (*lstore.Store, string) {
 	t.Helper()
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -50,7 +51,7 @@ func TestRunCompleteNoArgs(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{})
+	err := complete.RunComplete(ctx, store, "bash", []string{})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -77,7 +78,7 @@ func TestRunCompleteSubcommandFlags(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"new"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"new"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -104,7 +105,7 @@ func TestRunCompleteShowTaskRefs(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"show", "-p", "proj-a"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"show", "-p", "proj-a"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -134,7 +135,7 @@ func TestRunCompleteShowFlagsIncludeProject(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"show", "task-alpha"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"show", "task-alpha"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -161,7 +162,7 @@ func TestRunCompleteStateStates(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"state", "task-alpha"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"state", "task-alpha"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -188,7 +189,7 @@ func TestRunCompleteListProjectFlag(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"list", "-p"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"list", "-p"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -215,7 +216,7 @@ func TestRunCompleteListStateFlag(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"list", "-s"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"list", "-s"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -242,7 +243,7 @@ func TestRunCompleteListGroupFlag(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"list", "-p", "proj-a", "-g"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"list", "-p", "proj-a", "-g"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -267,7 +268,7 @@ func TestRunCompleteAttachBranches(t *testing.T) {
 	dbPath := filepath.Join(tmpDir, "test.db")
 	repoPath := filepath.Join(tmpDir, "repo")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -290,7 +291,7 @@ func TestRunCompleteAttachBranches(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err = RunComplete(ctx, store, "bash", []string{"attach", "task-ref"})
+	err = complete.RunComplete(ctx, store, "bash", []string{"attach", "task-ref"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -315,7 +316,7 @@ func TestRunCompleteGradeBranches(t *testing.T) {
 	dbPath := filepath.Join(tmpDir, "test.db")
 	repoPath := filepath.Join(tmpDir, "repo")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -336,7 +337,7 @@ func TestRunCompleteGradeBranches(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err = RunComplete(ctx, store, "bash", []string{"grade", "-p", "testproj", "-b"})
+	err = complete.RunComplete(ctx, store, "bash", []string{"grade", "-p", "testproj", "-b"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -358,7 +359,7 @@ func TestRunCompleteGradeTaskRefs(t *testing.T) {
 	dbPath := filepath.Join(tmpDir, "test.db")
 	repoPath := filepath.Join(tmpDir, "repo")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -375,7 +376,7 @@ func TestRunCompleteGradeTaskRefs(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err = RunComplete(ctx, store, "bash", []string{"grade", "-p", "testproj"})
+	err = complete.RunComplete(ctx, store, "bash", []string{"grade", "-p", "testproj"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -405,7 +406,7 @@ func TestRunCompleteSetGroupFlag(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"set", "-p", "proj-a", "--group"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"set", "-p", "proj-a", "--group"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -432,7 +433,7 @@ func TestRunCompleteSetNoGroupShort(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"set", "-p", "proj-a", "-g"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"set", "-p", "proj-a", "-g"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -465,7 +466,7 @@ func TestRunCompleteAllProjectPositions(t *testing.T) {
 		oldStdout := os.Stdout
 		r, w, _ := os.Pipe()
 		os.Stdout = w
-		err := RunComplete(ctx, store, "bash", []string{cmd, "-p"})
+		err := complete.RunComplete(ctx, store, "bash", []string{cmd, "-p"})
 		w.Close()
 		os.Stdout = oldStdout
 		var buf bytes.Buffer
@@ -489,7 +490,7 @@ func TestRunCompletePositionZeroFlags(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"-v"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"-v"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -516,7 +517,7 @@ func TestRunCompleteNewProjectFlag(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"new", "-p"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"new", "-p"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -543,7 +544,7 @@ func TestRunCompleteNewGroupFlag(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunComplete(ctx, store, "bash", []string{"new", "-p", "proj-a", "--group"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"new", "-p", "proj-a", "--group"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -566,7 +567,7 @@ func TestRunCompletionsBash(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunCompletions("bash")
+	err := complete.RunCompletions("bash")
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -595,7 +596,7 @@ func TestRunCompletionsZsh(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunCompletions("zsh")
+	err := complete.RunCompletions("zsh")
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -621,7 +622,7 @@ func TestRunCompletionsFish(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := RunCompletions("fish")
+	err := complete.RunCompletions("fish")
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -653,7 +654,7 @@ func TestRunCompletionsFish(t *testing.T) {
 }
 
 func TestRunCompletionsUnknownShell(t *testing.T) {
-	err := RunCompletions("unknown")
+	err := complete.RunCompletions("unknown")
 	if err == nil {
 		t.Fatal("expected error for unknown shell")
 	}
@@ -667,7 +668,7 @@ func TestCompletionPathReadOnly(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -680,12 +681,12 @@ func TestCompletionPathReadOnly(t *testing.T) {
 		t.Fatalf("read original: %v", err)
 	}
 
-	roStore, err := OpenStoreReadOnly(dbPath)
+	roStore, err := lstore.OpenStoreReadOnly(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStoreReadOnly: %v", err)
 	}
 
-	err = RunComplete(ctx, roStore, "bash", []string{"show", "task"})
+	err = complete.RunComplete(ctx, roStore, "bash", []string{"show", "task"})
 	if err != nil {
 		t.Fatalf("RunComplete: %v", err)
 	}
@@ -733,6 +734,3 @@ func createBranchForComplete(ctx context.Context, repoPath, branchName, startPoi
 	}
 	return nil
 }
-
-var _ = exec.CommandContext // ensure exec is used
-var _ = fmt.Errorf          // ensure fmt is used

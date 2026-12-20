@@ -1,15 +1,12 @@
-package labyrinth
+package store
 
 import (
-	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 func newTestStore(t *testing.T) (*Store, string) {
@@ -1276,5 +1273,3 @@ func TestConcurrentStoreAccess(t *testing.T) {
 		t.Errorf("expected 10 tasks, got %d", len(tasks))
 	}
 }
-
-var _ = sql.ErrNoRows // ensure sql is used

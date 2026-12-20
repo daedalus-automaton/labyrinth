@@ -1,4 +1,4 @@
-package labyrinth
+package render_test
 
 import (
 	"bytes"
@@ -6,110 +6,30 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/daedalus-garage/labyrinth/internal/git"
+	"github.com/daedalus-garage/labyrinth/internal/grade"
+	"github.com/daedalus-garage/labyrinth/internal/render"
+	"github.com/daedalus-garage/labyrinth/internal/store"
 )
-
-func TestRuneLen(t *testing.T) {
-	tests := []struct {
-		input    string
-		expected int
-	}{
-		{"", 0},
-		{"hello", 5},
-		{"hello world", 11},
-		{"测试", 2},
-		{"hello 测试", 8},
-		{"🎉", 1},
-		{"a🎉b", 3},
-	}
-
-	for _, tc := range tests {
-		result := runeLen(tc.input)
-		if result != tc.expected {
-			t.Errorf("runeLen(%q) = %d, want %d", tc.input, result, tc.expected)
-		}
-	}
-}
-
-func TestRuneTruncate(t *testing.T) {
-	tests := []struct {
-		input    string
-		maxRunes int
-		expected string
-	}{
-		{"hello", 10, "hello"},
-		{"hello world", 5, "hell…"},
-		{"hello world", 6, "hello…"},
-		{"测试", 1, "测"},
-		{"🎉🎊", 1, "🎉"},
-		{"a", 1, "a"},
-		{"", 5, ""},
-	}
-
-	for _, tc := range tests {
-		result := runeTruncate(tc.input, tc.maxRunes)
-		if result != tc.expected {
-			t.Errorf("runeTruncate(%q, %d) = %q, want %q", tc.input, tc.maxRunes, result, tc.expected)
-		}
-	}
-}
-
-func TestPadRightRunes(t *testing.T) {
-	tests := []struct {
-		input  string
-		width  int
-		expect string
-	}{
-		{"hi", 5, "hi   "},
-		{"hello", 5, "hello"},
-		{"测试", 6, "测试    "},
-		{"🎉", 3, "🎉  "},
-		{"", 3, "   "},
-	}
-
-	for _, tc := range tests {
-		result := padRightRunes(tc.input, tc.width)
-		if result != tc.expect {
-			t.Errorf("padRightRunes(%q, %d) = %q, want %q", tc.input, tc.width, result, tc.expect)
-		}
-	}
-}
-
-func TestPadRight(t *testing.T) {
-	tests := []struct {
-		input  string
-		width  int
-		expect string
-	}{
-		{"hi", 5, "hi   "},
-		{"hello", 5, "hello"},
-		{"", 3, "   "},
-	}
-
-	for _, tc := range tests {
-		result := padRight(tc.input, tc.width)
-		if result != tc.expect {
-			t.Errorf("padRight(%q, %d) = %q, want %q", tc.input, tc.width, result, tc.expect)
-		}
-	}
-}
 
 func TestFormatTime(t *testing.T) {
 	ts := time.Date(2026, 12, 19, 14, 30, 0, 0, time.Local).Unix()
-	result := FormatTime(ts)
+	result := render.FormatTime(ts)
 	expected := "2026-12-19 14:30"
 	if result != expected {
-		t.Errorf("FormatTime(%d) = %q, want %q", ts, result, expected)
+		t.Errorf("render.FormatTime(%d) = %q, want %q", ts, result, expected)
 	}
 }
 
 func TestRenderListTable(t *testing.T) {
-	tasks := []*Task{
+	tasks := []*store.Task{
 		{ID: 1, Status: "filed", GroupPath: "group/a", Slug: "task-one", ChangedStatusAt: time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local).Unix()},
 		{ID: 2, Status: "implemented", GroupPath: "", Slug: "task-two", ChangedStatusAt: time.Date(2026, 1, 2, 11, 0, 0, 0, time.Local).Unix()},
 	}
 
 	var buf bytes.Buffer
-	RenderListTable(tasks, &buf, false)
+	render.RenderListTable(tasks, &buf, false)
 	output := buf.String()
 
 	lines := strings.Split(strings.TrimSpace(output), "\n")
@@ -129,23 +49,26 @@ func TestRenderListTable(t *testing.T) {
 	}
 }
 
-func TestRenderListTableTTYTruncation(t *testing.T) {
+func TestRenderListTableNonTerminalWriterUncapped(t *testing.T) {
 	longGroup := strings.Repeat("very-long-group-path/", 5)
-	tasks := []*Task{
+	tasks := []*store.Task{
 		{ID: 1, Status: "filed", GroupPath: longGroup, Slug: "task-one", ChangedStatusAt: time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local).Unix()},
 	}
 
 	var buf bytes.Buffer
-	RenderListTable(tasks, &buf, true)
+	render.RenderListTable(tasks, &buf, true)
 	output := buf.String()
 
 	if strings.Contains(output, "…") {
-		t.Logf("truncation occurred as expected")
+		t.Errorf("non-terminal writer should not be width-capped even with isTTY: %s", output)
+	}
+	if !strings.Contains(output, longGroup) {
+		t.Errorf("long group path should be intact on a non-terminal writer: %s", output)
 	}
 }
 
 func TestRenderProjectsTable(t *testing.T) {
-	projects := []Project{
+	projects := []store.Project{
 		{Name: "proj-a", RepoPath: "/path/a"},
 		{Name: "proj-b", RepoPath: "/path/b"},
 	}
@@ -155,7 +78,7 @@ func TestRenderProjectsTable(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	RenderProjectsTable(projects, counts, &buf, false)
+	render.RenderProjectsTable(projects, counts, &buf, false)
 	output := buf.String()
 
 	lines := strings.Split(strings.TrimSpace(output), "\n")
@@ -176,7 +99,7 @@ func TestRenderProjectsTable(t *testing.T) {
 }
 
 func TestRenderShow(t *testing.T) {
-	task := &Task{
+	task := &store.Task{
 		ID:              1,
 		UUID:            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 		Project:         "testproj",
@@ -192,7 +115,7 @@ func TestRenderShow(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	RenderShow(task, &buf)
+	render.RenderShow(task, &buf)
 	output := buf.String()
 
 	expectedFields := []string{
@@ -217,17 +140,17 @@ func TestRenderShow(t *testing.T) {
 }
 
 func TestRenderBranches(t *testing.T) {
-	branches := []RefInfo{
+	branches := []git.RefInfo{
 		{Name: "master", SHA: "abc123"},
 		{Name: "feature/one", SHA: "def456"},
 		{Name: "feature/two", SHA: "ghi789"},
 	}
-	taskMap := map[string]*Task{
+	taskMap := map[string]*store.Task{
 		"feature/one": {Slug: "task-one", Status: "implemented"},
 	}
 
 	var buf bytes.Buffer
-	RenderBranches(branches, taskMap, &buf, false)
+	render.RenderBranches(branches, taskMap, &buf, false)
 	output := buf.String()
 
 	lines := strings.Split(strings.TrimSpace(output), "\n")
@@ -254,13 +177,13 @@ func TestRenderBranches(t *testing.T) {
 }
 
 func TestRenderGrade(t *testing.T) {
-	results := []GradeResult{
+	results := []grade.GradeResult{
 		{TaskSlug: "task-one", Branch: "feature/one", Merged: true, Message: "merged", TipSHA: "abc123", BaseSHA: "def456"},
 		{TaskSlug: "task-two", Branch: "feature/two", Merged: false, Message: "not merged", TipSHA: "ghi789", BaseSHA: "def456"},
 	}
 
 	var buf bytes.Buffer
-	RenderGrade(results, &buf, false)
+	render.RenderGrade(results, &buf, false)
 	output := buf.String()
 
 	lines := strings.Split(strings.TrimSpace(output), "\n")
@@ -281,11 +204,11 @@ func TestRenderGrade(t *testing.T) {
 }
 
 func TestToJSONList(t *testing.T) {
-	tasks := []*Task{
+	tasks := []*store.Task{
 		{ID: 1, UUID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", Project: "testproj", Slug: "task-one", Title: "Task One", Brief: "Brief", FullDesc: "Desc", Status: "filed", Branch: "", DateFiled: 1000, ChangedStatusAt: 2000, GroupPath: "group/a"},
 	}
 
-	data, err := ToJSONList(tasks)
+	data, err := render.ToJSONList(tasks)
 	if err != nil {
 		t.Fatalf("ToJSONList: %v", err)
 	}
@@ -310,14 +233,14 @@ func TestToJSONList(t *testing.T) {
 }
 
 func TestToJSONProjects(t *testing.T) {
-	projects := []Project{
+	projects := []store.Project{
 		{Name: "proj-a", RepoPath: "/path/a"},
 	}
 	counts := map[string][2]int{
 		"proj-a": {2, 1},
 	}
 
-	data, err := ToJSONProjects(projects, counts)
+	data, err := render.ToJSONProjects(projects, counts)
 	if err != nil {
 		t.Fatalf("ToJSONProjects: %v", err)
 	}
@@ -342,7 +265,7 @@ func TestToJSONProjects(t *testing.T) {
 }
 
 func TestToJSONShow(t *testing.T) {
-	task := &Task{
+	task := &store.Task{
 		ID:              1,
 		UUID:            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 		Project:         "testproj",
@@ -357,7 +280,7 @@ func TestToJSONShow(t *testing.T) {
 		GroupPath:       "group/a",
 	}
 
-	data, err := ToJSONShow(task)
+	data, err := render.ToJSONShow(task)
 	if err != nil {
 		t.Fatalf("ToJSONShow: %v", err)
 	}
@@ -379,11 +302,11 @@ func TestToJSONShow(t *testing.T) {
 }
 
 func TestToJSONGrade(t *testing.T) {
-	results := []GradeResult{
+	results := []grade.GradeResult{
 		{TaskID: 1, TaskSlug: "task-one", Branch: "feature/one", Merged: true, Message: "merged", TipSHA: "abc123", BaseSHA: "def456"},
 	}
 
-	data, err := ToJSONGrade(results)
+	data, err := render.ToJSONGrade(results)
 	if err != nil {
 		t.Fatalf("ToJSONGrade: %v", err)
 	}
@@ -408,14 +331,14 @@ func TestToJSONGrade(t *testing.T) {
 }
 
 func TestTableColumnWidths(t *testing.T) {
-	cols := []TableColumn{
+	cols := []render.TableColumn{
 		{Header: "ID", Values: []string{"1", "2", "100"}, Flex: false},
 		{Header: "NAME", Values: []string{"short", "very-long-name-that-exceeds", "mid"}, Flex: true},
 		{Header: "STATUS", Values: []string{"filed", "implemented", "merged"}, Flex: false},
 	}
 
 	var buf bytes.Buffer
-	RenderTable(cols, &buf, false)
+	render.RenderTable(cols, &buf, false)
 	output := buf.String()
 
 	lines := strings.Split(strings.TrimSpace(output), "\n")
@@ -435,31 +358,34 @@ func TestTableColumnWidths(t *testing.T) {
 	}
 }
 
-func TestTableTTYWidthCap(t *testing.T) {
+func TestTableNonTerminalWriterUncapped(t *testing.T) {
 	longValue := strings.Repeat("x", 100)
-	cols := []TableColumn{
+	cols := []render.TableColumn{
 		{Header: "SHORT", Values: []string{"a", "b"}, Flex: false},
 		{Header: "LONG", Values: []string{longValue, longValue}, Flex: true},
 	}
 
 	var buf bytes.Buffer
-	RenderTable(cols, &buf, true)
+	render.RenderTable(cols, &buf, true)
 	output := buf.String()
 
 	if strings.Contains(output, "…") {
-		t.Logf("truncation occurred")
+		t.Errorf("non-terminal writer should not be width-capped even with isTTY: %s", output)
+	}
+	if !strings.Contains(output, longValue) {
+		t.Errorf("long value should be intact on a non-terminal writer: %s", output)
 	}
 }
 
 func TestTablePipedOutputUncapped(t *testing.T) {
 	longValue := strings.Repeat("x", 100)
-	cols := []TableColumn{
+	cols := []render.TableColumn{
 		{Header: "SHORT", Values: []string{"a", "b"}, Flex: false},
 		{Header: "LONG", Values: []string{longValue, longValue}, Flex: true},
 	}
 
 	var buf bytes.Buffer
-	RenderTable(cols, &buf, false)
+	render.RenderTable(cols, &buf, false)
 	output := buf.String()
 
 	if strings.Contains(output, "…") {
@@ -471,13 +397,13 @@ func TestTablePipedOutputUncapped(t *testing.T) {
 }
 
 func TestTableMultibyteContent(t *testing.T) {
-	cols := []TableColumn{
+	cols := []render.TableColumn{
 		{Header: "NAME", Values: []string{"测试", "hello", "🎉🎊"}, Flex: true},
 		{Header: "STATUS", Values: []string{"filed", "implemented", "merged"}, Flex: false},
 	}
 
 	var buf bytes.Buffer
-	RenderTable(cols, &buf, false)
+	render.RenderTable(cols, &buf, false)
 	output := buf.String()
 
 	lines := strings.Split(strings.TrimSpace(output), "\n")
@@ -492,4 +418,8 @@ func TestTableMultibyteContent(t *testing.T) {
 	}
 }
 
-var _ = json.Unmarshal // ensure json is used
+func TestIsTerminalBuffer(t *testing.T) {
+	if render.IsTerminal(&bytes.Buffer{}) {
+		t.Error("bytes.Buffer should not be detected as a terminal")
+	}
+}

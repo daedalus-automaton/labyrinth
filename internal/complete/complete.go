@@ -1,11 +1,13 @@
-package labyrinth
+package complete
 
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/daedalus-garage/labyrinth/internal/git"
+	"github.com/daedalus-garage/labyrinth/internal/store"
 )
 
 const (
@@ -56,7 +58,7 @@ func RunCompletions(shell string) error {
 	return nil
 }
 
-func RunComplete(ctx context.Context, store *Store, shell string, args []string) error {
+func RunComplete(ctx context.Context, st *store.Store, shell string, args []string) error {
 	if len(args) == 0 {
 		printSubcommands()
 		return nil
@@ -76,7 +78,7 @@ func RunComplete(ctx context.Context, store *Store, shell string, args []string)
 	}
 
 	if lastArg == "-p" || lastArg == "--project" {
-		printProjectNames(ctx, store)
+		printProjectNames(st)
 		return nil
 	}
 
@@ -85,7 +87,7 @@ func RunComplete(ctx context.Context, store *Store, shell string, args []string)
 		printFlags(subcmd)
 	case "new":
 		if lastArg == "-g" || lastArg == "--group" {
-			printGroupPaths(ctx, store, getProjectFromArgs(subcmdArgs))
+			printGroupPaths(st, getProjectFromArgs(subcmdArgs))
 		} else {
 			printFlags(subcmd)
 		}
@@ -93,7 +95,7 @@ func RunComplete(ctx context.Context, store *Store, shell string, args []string)
 		if lastArg == "-s" || lastArg == "--state" {
 			printStates()
 		} else if lastArg == "-g" || lastArg == "--group" {
-			printGroupPaths(ctx, store, getProjectFromArgs(subcmdArgs))
+			printGroupPaths(st, getProjectFromArgs(subcmdArgs))
 		} else {
 			printFlags(subcmd)
 		}
@@ -101,17 +103,17 @@ func RunComplete(ctx context.Context, store *Store, shell string, args []string)
 		if strings.HasPrefix(lastArg, "-") {
 			printFlags(subcmd)
 		} else if positionalCount(subcmdArgs, []string{"-p", "--project"}) == 0 {
-			printTaskRefs(ctx, store, getProjectFromArgs(subcmdArgs))
+			printTaskRefs(st, getProjectFromArgs(subcmdArgs))
 		} else {
 			printFlags(subcmd)
 		}
 	case "set":
 		if lastArg == "--group" {
-			printGroupPaths(ctx, store, getProjectFromArgs(subcmdArgs))
+			printGroupPaths(st, getProjectFromArgs(subcmdArgs))
 		} else if strings.HasPrefix(lastArg, "-") {
 			printFlags(subcmd)
 		} else if positionalCount(subcmdArgs, []string{"-p", "--project", "--title", "--brief", "--group"}) == 0 {
-			printTaskRefs(ctx, store, getProjectFromArgs(subcmdArgs))
+			printTaskRefs(st, getProjectFromArgs(subcmdArgs))
 		} else {
 			printFlags(subcmd)
 		}
@@ -120,7 +122,7 @@ func RunComplete(ctx context.Context, store *Store, shell string, args []string)
 		case strings.HasPrefix(lastArg, "-"):
 			printFlags(subcmd)
 		case positionalCount(subcmdArgs, []string{"-p", "--project"}) == 0:
-			printTaskRefs(ctx, store, getProjectFromArgs(subcmdArgs))
+			printTaskRefs(st, getProjectFromArgs(subcmdArgs))
 		case positionalCount(subcmdArgs, []string{"-p", "--project"}) == 1:
 			printStates()
 		default:
@@ -131,9 +133,9 @@ func RunComplete(ctx context.Context, store *Store, shell string, args []string)
 		case strings.HasPrefix(lastArg, "-"):
 			printFlags(subcmd)
 		case positionalCount(subcmdArgs, []string{"-p", "--project"}) == 0:
-			printTaskRefs(ctx, store, getProjectFromArgs(subcmdArgs))
+			printTaskRefs(st, getProjectFromArgs(subcmdArgs))
 		case positionalCount(subcmdArgs, []string{"-p", "--project"}) == 1:
-			printBranches(ctx, store, getProjectFromArgs(subcmdArgs))
+			printBranches(ctx, st, getProjectFromArgs(subcmdArgs))
 		default:
 			printFlags(subcmd)
 		}
@@ -141,7 +143,7 @@ func RunComplete(ctx context.Context, store *Store, shell string, args []string)
 		if strings.HasPrefix(lastArg, "-") {
 			printFlags(subcmd)
 		} else if positionalCount(subcmdArgs, []string{"-p", "--project"}) == 0 {
-			printTaskRefs(ctx, store, getProjectFromArgs(subcmdArgs))
+			printTaskRefs(st, getProjectFromArgs(subcmdArgs))
 		} else {
 			printFlags(subcmd)
 		}
@@ -149,17 +151,17 @@ func RunComplete(ctx context.Context, store *Store, shell string, args []string)
 		if strings.HasPrefix(lastArg, "-") {
 			printFlags(subcmd)
 		} else {
-			printTaskRefs(ctx, store, getProjectFromArgs(subcmdArgs))
+			printTaskRefs(st, getProjectFromArgs(subcmdArgs))
 		}
 	case "branches":
 		printFlags(subcmd)
 	case "grade":
 		if lastArg == "-b" || lastArg == "--branch" {
-			printBranches(ctx, store, getProjectFromArgs(subcmdArgs))
+			printBranches(ctx, st, getProjectFromArgs(subcmdArgs))
 		} else if strings.HasPrefix(lastArg, "-") {
 			printFlags(subcmd)
 		} else {
-			printTaskRefs(ctx, store, getProjectFromArgs(subcmdArgs))
+			printTaskRefs(st, getProjectFromArgs(subcmdArgs))
 		}
 	default:
 		printSubcommands()
@@ -237,33 +239,24 @@ func getProjectFromArgs(args []string) string {
 	return ""
 }
 
-func resolveProjectForCompletion(ctx context.Context, store *Store, project string) string {
+func resolveProjectForCompletion(st *store.Store, project string) string {
 	if project != "" {
 		return project
 	}
-	repoPath, err := getRepoRootForCompletion()
+	repoPath, err := git.RepoRoot()
 	if err != nil {
 		return ""
 	}
 	name := filepath.Base(repoPath)
-	_, err = store.GetProject(name)
+	_, err = st.GetProject(name)
 	if err != nil {
 		return ""
 	}
 	return name
 }
 
-func getRepoRootForCompletion() (string, error) {
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-func printProjectNames(ctx context.Context, store *Store) {
-	projects, err := store.ListProjects()
+func printProjectNames(st *store.Store) {
+	projects, err := st.ListProjects()
 	if err != nil {
 		return
 	}
@@ -272,12 +265,12 @@ func printProjectNames(ctx context.Context, store *Store) {
 	}
 }
 
-func printGroupPaths(ctx context.Context, store *Store, project string) {
-	project = resolveProjectForCompletion(ctx, store, project)
+func printGroupPaths(st *store.Store, project string) {
+	project = resolveProjectForCompletion(st, project)
 	if project == "" {
 		return
 	}
-	groups, err := store.GetDistinctGroupPaths(project)
+	groups, err := st.GetDistinctGroupPaths(project)
 	if err != nil {
 		return
 	}
@@ -286,12 +279,12 @@ func printGroupPaths(ctx context.Context, store *Store, project string) {
 	}
 }
 
-func printTaskRefs(ctx context.Context, store *Store, project string) {
-	project = resolveProjectForCompletion(ctx, store, project)
+func printTaskRefs(st *store.Store, project string) {
+	project = resolveProjectForCompletion(st, project)
 	if project == "" {
 		return
 	}
-	tasks, err := store.ListTasks(project, "", "")
+	tasks, err := st.ListTasks(project, "", "")
 	if err != nil {
 		return
 	}
@@ -301,16 +294,16 @@ func printTaskRefs(ctx context.Context, store *Store, project string) {
 	}
 }
 
-func printBranches(ctx context.Context, store *Store, project string) {
-	project = resolveProjectForCompletion(ctx, store, project)
+func printBranches(ctx context.Context, st *store.Store, project string) {
+	project = resolveProjectForCompletion(st, project)
 	if project == "" {
 		return
 	}
-	repoPath, err := store.GetProjectRepoPath(project)
+	repoPath, err := st.GetProjectRepoPath(project)
 	if err != nil {
 		return
 	}
-	branches, err := ForEachRef(ctx, repoPath)
+	branches, err := git.ForEachRef(ctx, repoPath)
 	if err != nil {
 		return
 	}

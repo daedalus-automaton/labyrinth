@@ -1,4 +1,4 @@
-package labyrinth
+package store
 
 import (
 	"crypto/rand"

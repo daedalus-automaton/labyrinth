@@ -1,29 +1,18 @@
-package labyrinth
+package config_test
 
 import (
 	"os"
 	"path/filepath"
 	"testing"
-)
 
-func TestDefaultConfig(t *testing.T) {
-	cfg := defaultConfig()
-	if cfg.DBPath == "" {
-		t.Error("default DBPath should not be empty")
-	}
-	if cfg.Baseline != "master" {
-		t.Errorf("default Baseline: got %q, want %q", cfg.Baseline, "master")
-	}
-	if cfg.Integration != "develop" {
-		t.Errorf("default Integration: got %q, want %q", cfg.Integration, "develop")
-	}
-}
+	"github.com/daedalus-garage/labyrinth/internal/config"
+)
 
 func TestLoadConfigMissingFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	configDir := filepath.Join(tmpDir, ".config", "labyrinth")
 
-	cfg, err := LoadConfig(configDir)
+	cfg, err := config.LoadConfig(configDir)
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
@@ -56,7 +45,7 @@ integration: staging
 		t.Fatalf("write config: %v", err)
 	}
 
-	cfg, err := LoadConfig(configDir)
+	cfg, err := config.LoadConfig(configDir)
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
@@ -87,7 +76,7 @@ func TestLoadConfigPartial(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	cfg, err := LoadConfig(configDir)
+	cfg, err := config.LoadConfig(configDir)
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
@@ -120,12 +109,15 @@ integration: ""
 		t.Fatalf("write config: %v", err)
 	}
 
-	cfg, err := LoadConfig(configDir)
+	home, _ := os.UserHomeDir()
+	wantDBPath := filepath.Join(home, ".local", "share", "labyrinth", "labyrinth.db")
+
+	cfg, err := config.LoadConfig(configDir)
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if cfg.DBPath != defaultConfig().DBPath {
-		t.Errorf("empty DBPath should get default: %q", cfg.DBPath)
+	if cfg.DBPath != wantDBPath {
+		t.Errorf("empty DBPath should get default: got %q, want %q", cfg.DBPath, wantDBPath)
 	}
 	if cfg.Baseline != "master" {
 		t.Errorf("empty Baseline should get default: %q", cfg.Baseline)

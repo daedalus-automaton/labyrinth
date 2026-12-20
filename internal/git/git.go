@@ -1,4 +1,4 @@
-package labyrinth
+package git
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-func git(ctx context.Context, repoPath string, args ...string) (string, error) {
+func run(ctx context.Context, repoPath string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repoPath
 	var stdout, stderr bytes.Buffer
@@ -22,7 +22,7 @@ func git(ctx context.Context, repoPath string, args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
-func exitCode(err error) int {
+func ExitCode(err error) int {
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		return exitErr.ExitCode()
@@ -30,8 +30,25 @@ func exitCode(err error) int {
 	return -1
 }
 
+func MergeBase(ctx context.Context, repoPath, a, b string) (string, error) {
+	out, err := run(ctx, repoPath, "merge-base", a, b)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+func RepoRoot() (string, error) {
+	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 func ForEachRef(ctx context.Context, repoPath string) ([]RefInfo, error) {
-	out, err := git(ctx, repoPath, "for-each-ref", "--format=%(refname)\t%(objectname)", "refs/heads/")
+	out, err := run(ctx, repoPath, "for-each-ref", "--format=%(refname)\t%(objectname)", "refs/heads/")
 	if err != nil {
 		return nil, err
 	}
@@ -55,9 +72,9 @@ type RefInfo struct {
 }
 
 func MergeBaseIsAncestor(ctx context.Context, repoPath, ancestor, descendant string) (bool, error) {
-	_, err := git(ctx, repoPath, "merge-base", "--is-ancestor", ancestor, descendant)
+	_, err := run(ctx, repoPath, "merge-base", "--is-ancestor", ancestor, descendant)
 	if err != nil {
-		if exitCode(err) == 1 {
+		if ExitCode(err) == 1 {
 			return false, nil
 		}
 		return false, err
@@ -66,7 +83,7 @@ func MergeBaseIsAncestor(ctx context.Context, repoPath, ancestor, descendant str
 }
 
 func DiffNameOnly(ctx context.Context, repoPath, base, tip string) ([]string, error) {
-	out, err := git(ctx, repoPath, "-c", "core.quotePath=false", "diff", base+"..."+tip, "--name-only")
+	out, err := run(ctx, repoPath, "-c", "core.quotePath=false", "diff", base+"..."+tip, "--name-only")
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +95,7 @@ func DiffNameOnly(ctx context.Context, repoPath, base, tip string) ([]string, er
 }
 
 func ShowBlob(ctx context.Context, repoPath, ref, path string) (string, error) {
-	return git(ctx, repoPath, "show", ref+":"+path)
+	return run(ctx, repoPath, "show", ref+":"+path)
 }
 
 func MergeFile(ctx context.Context, repoPath, baseContent, branchContent, targetContent string) (string, error) {
@@ -115,7 +132,7 @@ func MergeFile(ctx context.Context, repoPath, baseContent, branchContent, target
 	}
 	targetFile.Close()
 
-	return git(ctx, repoPath, "merge-file", "-p", targetFile.Name(), baseFile.Name(), branchFile.Name())
+	return run(ctx, repoPath, "merge-file", "-p", targetFile.Name(), baseFile.Name(), branchFile.Name())
 }
 
 func LogFindObject(ctx context.Context, repoPath, tip, base, path string) ([]string, error) {
@@ -123,7 +140,7 @@ func LogFindObject(ctx context.Context, repoPath, tip, base, path string) ([]str
 	if err != nil {
 		return nil, err
 	}
-	out, err := git(ctx, repoPath, "log", "--find-object="+blobSHA, "--format=%H", base, "--", path)
+	out, err := run(ctx, repoPath, "log", "--find-object="+blobSHA, "--format=%H", base, "--", path)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +151,7 @@ func LogFindObject(ctx context.Context, repoPath, tip, base, path string) ([]str
 }
 
 func RevParse(ctx context.Context, repoPath, ref string) (string, error) {
-	out, err := git(ctx, repoPath, "rev-parse", ref)
+	out, err := run(ctx, repoPath, "rev-parse", ref)
 	if err != nil {
 		return "", err
 	}
@@ -142,7 +159,7 @@ func RevParse(ctx context.Context, repoPath, ref string) (string, error) {
 }
 
 func GetDefaultBranch(ctx context.Context, repoPath string) (string, error) {
-	out, err := git(ctx, repoPath, "symbolic-ref", "refs/remotes/origin/HEAD")
+	out, err := run(ctx, repoPath, "symbolic-ref", "refs/remotes/origin/HEAD")
 	if err == nil {
 		out = strings.TrimSpace(out)
 		out = strings.TrimPrefix(out, "refs/remotes/")
@@ -151,11 +168,11 @@ func GetDefaultBranch(ctx context.Context, repoPath string) (string, error) {
 		}
 		return out, nil
 	}
-	out, err = git(ctx, repoPath, "rev-parse", "--verify", "refs/heads/master")
+	out, err = run(ctx, repoPath, "rev-parse", "--verify", "refs/heads/master")
 	if err == nil {
 		return "master", nil
 	}
-	out, err = git(ctx, repoPath, "rev-parse", "--verify", "refs/heads/main")
+	out, err = run(ctx, repoPath, "rev-parse", "--verify", "refs/heads/main")
 	if err == nil {
 		return "main", nil
 	}
@@ -163,9 +180,9 @@ func GetDefaultBranch(ctx context.Context, repoPath string) (string, error) {
 }
 
 func BranchExists(ctx context.Context, repoPath, branch string) (bool, error) {
-	_, err := git(ctx, repoPath, "rev-parse", "--verify", "refs/heads/"+branch)
+	_, err := run(ctx, repoPath, "rev-parse", "--verify", "refs/heads/"+branch)
 	if err != nil {
-		if exitCode(err) == 128 {
+		if ExitCode(err) == 128 {
 			return false, nil
 		}
 		return false, err
@@ -174,7 +191,7 @@ func BranchExists(ctx context.Context, repoPath, branch string) (bool, error) {
 }
 
 func GetBranchesContaining(ctx context.Context, repoPath, commit string) ([]string, error) {
-	out, err := git(ctx, repoPath, "for-each-ref", "--contains", commit, "--format=%(refname)", "refs/heads/")
+	out, err := run(ctx, repoPath, "for-each-ref", "--contains", commit, "--format=%(refname)", "refs/heads/")
 	if err != nil {
 		return nil, err
 	}
