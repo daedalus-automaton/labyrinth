@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"labyrinth"
+	"github.com/daedalus-garage/labyrinth"
 )
 
 func main() {
