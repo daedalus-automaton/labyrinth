@@ -15,6 +15,8 @@ import (
 
 	"database/sql"
 
+	"runtime/debug"
+
 	_ "modernc.org/sqlite"
 
 	"github.com/daedalus-garage/labyrinth/internal/cli"
@@ -216,7 +218,7 @@ func TestCLIVersion(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0", code)
 	}
-	if !strings.Contains(stdout, "(devel)") {
+	if strings.TrimSpace(stdout) == "" {
 		t.Errorf("version output: %s", stdout)
 	}
 	if stderr != "" {
@@ -231,8 +233,42 @@ func TestCLIVersionSubcommand(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0", code)
 	}
-	if !strings.Contains(stdout, "(devel)") {
+	if strings.TrimSpace(stdout) == "" {
 		t.Errorf("version output: %s", stdout)
+	}
+}
+
+func TestVersionFallbackDerivesFromBuildInfo(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	stdout, _, code := runCLI(t, dbPath, "version")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0", code)
+	}
+
+	var rev string
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" {
+				rev = s.Value
+			}
+		}
+	}
+
+	short := rev
+	if len(short) > 12 {
+		short = short[:12]
+	}
+
+	switch {
+	case short != "":
+		// Test binaries built from a git checkout carry a vcs stamp; the
+		// fallback must report it instead of the bare "(devel)" default.
+		if !strings.HasPrefix(stdout, "devel-"+short) {
+			t.Errorf("version output %q should start with devel-%s", stdout, short)
+		}
+	case strings.TrimSpace(stdout) != "(devel)":
+		t.Errorf("no vcs stamp in build info, want bare default, got %q", stdout)
 	}
 }
 
@@ -2585,7 +2621,7 @@ func TestCLIVersionLong(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0", code)
 	}
-	if !strings.Contains(stdout, "(devel)") {
+	if strings.TrimSpace(stdout) == "" {
 		t.Errorf("version output: %s", stdout)
 	}
 	if stderr != "" {
@@ -2600,7 +2636,7 @@ func TestCLIVersionPosition0(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0", code)
 	}
-	if !strings.Contains(stdout, "(devel)") {
+	if strings.TrimSpace(stdout) == "" {
 		t.Errorf("version output: %s", stdout)
 	}
 	if stderr != "" {
