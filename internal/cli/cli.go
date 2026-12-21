@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 
 	"github.com/daedalus-garage/labyrinth/internal/complete"
 	"github.com/daedalus-garage/labyrinth/internal/config"
@@ -12,6 +13,51 @@ import (
 )
 
 var version = "(devel)"
+
+// effectiveVersion returns the ldflags-stamped version, or derives one from
+// the build info when the binary was built without -ldflags (go install,
+// go run, go test). Last resort stays "(devel)".
+func effectiveVersion() string {
+	if version != "" && version != "(devel)" {
+		return version
+	}
+	info, ok := debug.ReadBuildInfo()
+	if ok {
+		if info.Main.Version != "" && info.Main.Version != "(devel)" {
+			return info.Main.Version
+		}
+		if v := develVersionFromSettings(info.Settings); v != "" {
+			return v
+		}
+	}
+	return version
+}
+
+// develVersionFromSettings derives a dev version string from the VCS settings
+// embedded by older Go toolchains (Go 1.18+) building from a git checkout.
+// Returns "" when no revision was stamped.
+func develVersionFromSettings(settings []debug.BuildSetting) string {
+	var rev string
+	dirty := false
+	for _, s := range settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			dirty = s.Value == "true"
+		}
+	}
+	if rev == "" {
+		return ""
+	}
+	if len(rev) > 12 {
+		rev = rev[:12]
+	}
+	if dirty {
+		return "devel-" + rev + "-dirty"
+	}
+	return "devel-" + rev
+}
 
 type RunOptions struct {
 	ConfigDir string
@@ -36,7 +82,7 @@ func Run(opts RunOptions) int {
 	}
 
 	if len(args) > 0 && (args[0] == "-v" || args[0] == "--version") {
-		fmt.Fprintln(stdout, version)
+		fmt.Fprintln(stdout, effectiveVersion())
 		return 0
 	}
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
@@ -53,7 +99,7 @@ func Run(opts RunOptions) int {
 		return 0
 	}
 	if subcmd == "version" {
-		fmt.Fprintln(stdout, version)
+		fmt.Fprintln(stdout, effectiveVersion())
 		return 0
 	}
 	if subcmd == "__complete" {
