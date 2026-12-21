@@ -333,7 +333,7 @@ func (s *Store) ListTasks(project, stateFilter, groupFilter string) ([]*Task, er
 		query += ` AND group_path = ?`
 		args = append(args, groupFilter)
 	}
-	query += ` ORDER BY changed_status_at DESC, id DESC`
+	query += ` ORDER BY changed_status_at ASC, id ASC`
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
