@@ -3,9 +3,9 @@ package main
 import (
 	"os"
 
-	"labyrinth"
+	"github.com/daedalus-garage/labyrinth/internal/cli"
 )
 
 func main() {
-	os.Exit(labyrinth.Main())
+	os.Exit(cli.Main())
 }

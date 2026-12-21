@@ -29,13 +29,13 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_project_slug ON tasks(project, slug);
 ```
 
-- States: `filed` (created, no work), `implemented` (work exists on a branch, unverified), `merged` (grading verified the work reached the target), `indexed` (closed), `deleted` (discarded — the row is retained for the audit trail), `deferred` (parked).
+- States: `filed` (created, no work), `started` (work picked up and begun, nothing branch-ready), `implemented` (work exists on a branch, unverified), `merged` (grading verified the work reached the target), `indexed` (closed), `deleted` (discarded — the row is retained for the audit trail), `deferred` (parked), `failed` (the latest implementation attempt did not land — retryable via a free transition back to `filed`/`started`).
 - Timestamps are unix seconds internally, rendered local-timezone in all output.
 - One database serves every project; every command operates on one project (repo-root basename, `-p <name>` override). `init` registers the project from the current repo root; `new` auto-registers when run inside a repo.
 
 ## Retention
 
-- Open tasks (`filed`, `implemented`, `deferred`) are never touched automatically — their `full_desc` is only ever cleared by an explicit `prune <task>…`.
+- Open tasks (`filed`, `started`, `implemented`, `deferred`, `failed`) are never touched automatically — their `full_desc` is only ever cleared by an explicit `prune <task>…`.
 - Closed tasks (`merged`, `indexed`, `deleted`) keep `full_desc` for 14 days after `changed_status_at`, then a lazy sweep (single idempotent `UPDATE` run on every invocation, before any output) trims `full_desc` to empty — the brief is kept permanently.
 - The sweep only ever matches rows violating retention (closed + old + `full_desc` non-empty); a second run is a no-op.
 - When the sweep trims anything it prints `pruned N task(s) past retention` to stderr (N > 0); silent otherwise.
@@ -52,7 +52,7 @@ labyrinth projects [--json]
 labyrinth show <task> [--json] [-p <project>]
 labyrinth set <task> [--title <t>] [--brief <b>] [--group <path>] [-p <project>]
 labyrinth edit <task> [-p <project>]
-labyrinth state <task> <filed|implemented|merged|indexed|deleted|deferred> [-p <project>]
+labyrinth state <task> <filed|started|implemented|merged|indexed|deleted|deferred|failed> [-p <project>]
 labyrinth attach <task> <branch-ref> [-p <project>]
 labyrinth defer <task> [-p <project>]
 labyrinth delete <task> [-p <project>]
@@ -79,7 +79,7 @@ labyrinth help
 - `defer`, `delete`, `index` are status transitions (`deferred`, `deleted`, `indexed` respectively) stamping `changed_status_at`; `delete` never removes the row.
 - `prune` with task refs trims `full_desc` on those tasks regardless of state (requested only); with no refs it runs the retention sweep manually.
 - `branches` lists the project repo's local branches with their bound task, if any — unbound branches are the dangling work.
-- `grade` verifies tasks in `filed`/`implemented` state that have a resolvable branch; closed states are never re-graded. Git inspection runs against the project's registered repo, so `-p <project>` works from anywhere. On verified merge it sets `status = merged` and stamps `changed_status_at`. Unverifiable (pruned tip) tasks are reported and left untouched — never auto-merged.
+- `grade` verifies tasks in `filed`/`started`/`implemented` state that have a resolvable branch; closed states and `failed` are never re-graded. Git inspection runs against the project's registered repo, so `-p <project>` works from anywhere. On verified merge it sets `status = merged` and stamps `changed_status_at`. Unverifiable (pruned tip) tasks are reported and left untouched — never auto-merged.
 - `--json` on `list`/`projects`/`show`/`grade` emits the same data as one JSON document — the machine face, kept in lockstep with the tables by goldens.
 - `completions <bash|zsh|fish>` emits the completion script for that shell (source it in the shell rc); the hidden `__complete <shell> <args…>` subcommand is the internal protocol those scripts call back into and is not part of the public face. Both open the store read-only and skip the retention sweep.
 - Task reference: id, slug, or unique slug prefix; ambiguity → error listing candidates.
@@ -109,11 +109,11 @@ Targets: default baseline `master`, integration `develop` falling back to baseli
 
 ## Implementation layout
 
-Single flat Go package `labyrinth` at the module root (library), binary entry `cmd/labyrinth/main.go` (`package main`, `os.Exit(labyrinth.Main())`): `main.go` (subcommand dispatch, `version` var + `-v`/`version` short-circuit, exit codes), `config.go` (config load), `store.go` (SQLite open + schema creation, project registry, task CRUD, status transitions with `changed_status_at` stamping, retention sweep, task-reference resolution; driver `modernc.org/sqlite` — pure Go, no cgo; WAL + busy_timeout), `git.go` (plumbing: for-each-ref, contains, merge-base, diff, merge-file, find-object, rev-parse), `grade.go` (branch resolution, squash grading, memo map), `report.go` (pure renderers, table + JSON faces for list/show/projects/branches/grade output), `complete.go` (completion scripts for bash/zsh/fish + the hidden `__complete` protocol, read-only store), `Makefile` (`build` ldflags-stamped, `install`, `test` -race), `*_test.go` (tempfile-DB fixtures, fixture git repos in `t.TempDir()`, golden CLI-output tests both faces, unit tests for slug derivation, transitions, retention-sweep boundaries and non-target protection, grading corners).
+Private implementation under `internal/` (no public library API), binary entry `cmd/labyrinth/main.go` (`package main`, `os.Exit(cli.Main())`): `internal/cli` (subcommand dispatch, `version` var + `-v`/`version` short-circuit, exit codes; `args.go` flag parsing, `usage.go` help text, `commands.go` per-command implementations), `internal/config` (config load), `internal/store` (SQLite open + schema creation, project registry, task CRUD, status transitions with `changed_status_at` stamping, retention sweep, task-reference resolution; driver `modernc.org/sqlite` — pure Go, no cgo; WAL + busy_timeout), `internal/git` (plumbing: for-each-ref, contains, merge-base, diff, merge-file, find-object, rev-parse, repo-root detection), `internal/grade` (branch resolution, squash grading, memo map, task selection for grading), `internal/render` (pure renderers, table + JSON faces for list/show/projects/branches/grade output; `json.go`), `internal/complete` (completion scripts for bash/zsh/fish + the hidden `__complete` protocol, read-only store), `Makefile` (`build` ldflags-stamped, `install`, `test` -race), `*_test.go` (tempfile-DB fixtures, fixture git repos in `t.TempDir()`, golden CLI-output tests both faces, unit tests for slug derivation, transitions, retention-sweep boundaries and non-target protection, grading corners).
 
 ## Build & release
 
-- Version wiring: the library `main.go` holds `var version = "(devel)"`; `make build` stamps it with the most recent git tag via `go build -ldflags "-X labyrinth.version=$$(git describe --tags --abbrev=0 2>/dev/null)"` — a plain `go build`/`go install` (no tags) reports `(devel)`.
+- Version wiring: `internal/cli` holds `var version = "(devel)"`; `make build` stamps it with the most recent git tag via `go build -ldflags "-X github.com/daedalus-garage/labyrinth/internal/cli.version=$$(git describe --tags --abbrev=0 2>/dev/null)"` — a plain `go build`/`go install` (no tags) reports `(devel)`.
 - `make install` runs `go install ./cmd/labyrinth` from the repo root; releases are git tags (`vX.Y.Z`) — the next `make build`/`make install` picks the newest tag up.
 - `make test` runs `go test -race -count=1 ./...` (uncached, race-true).
 - `-v`/`version` output: the stamped version, or `(devel)`.

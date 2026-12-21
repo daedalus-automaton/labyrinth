@@ -1,15 +1,12 @@
-package labyrinth
+package store
 
 import (
-	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 func newTestStore(t *testing.T) (*Store, string) {
@@ -924,10 +921,14 @@ func TestRetentionSweepOpenTasksUntouched(t *testing.T) {
 
 	store.RegisterProject("testproj", "/path/to/repo")
 	created, _ := store.CreateTask("testproj", "Title", "Brief", "Full Description", "")
+	started, _ := store.CreateTask("testproj", "Started", "Brief", "Started Desc", "")
+	failed, _ := store.CreateTask("testproj", "Failed", "Brief", "Failed Desc", "")
 	// Keep as filed (open state)
+	store.UpdateTaskStatus(started.ID, "started")
+	store.UpdateTaskStatus(failed.ID, "failed")
 
 	past := time.Now().Add(-15 * 24 * time.Hour).Unix()
-	_, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, past, created.ID)
+	_, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id IN (?, ?, ?)`, past, created.ID, started.ID, failed.ID)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -943,6 +944,15 @@ func TestRetentionSweepOpenTasksUntouched(t *testing.T) {
 	task, _ := store.GetTaskByID(created.ID)
 	if task.FullDesc != "Full Description" {
 		t.Errorf("open task full_desc should be kept: %q", task.FullDesc)
+	}
+	for _, tc := range []struct {
+		id   int64
+		desc string
+	}{{started.ID, "Started Desc"}, {failed.ID, "Failed Desc"}} {
+		task, _ := store.GetTaskByID(tc.id)
+		if task.FullDesc != tc.desc {
+			t.Errorf("%s task full_desc should be kept: %q", task.Status, task.FullDesc)
+		}
 	}
 }
 
@@ -1143,6 +1153,38 @@ func TestGetProjectTaskCounts(t *testing.T) {
 	}
 }
 
+func TestGetProjectTaskCountsStartedFailed(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	t1, _ := store.CreateTask("testproj", "Task 1", "B", "D", "")
+	t2, _ := store.CreateTask("testproj", "Task 2", "B", "D", "")
+	t3, _ := store.CreateTask("testproj", "Task 3", "B", "D", "")
+	t4, _ := store.CreateTask("testproj", "Task 4", "B", "D", "")
+
+	store.UpdateTaskStatus(t1.ID, "started")
+	store.UpdateTaskStatus(t2.ID, "failed")
+	store.UpdateTaskStatus(t3.ID, "merged")
+	store.UpdateTaskStatus(t4.ID, "filed")
+
+	t4Task, _ := store.GetTaskByID(t4.ID)
+	if t4Task.Status != "filed" {
+		t.Errorf("t4 status: got %q, want %q", t4Task.Status, "filed")
+	}
+
+	open, closed, err := store.GetProjectTaskCounts("testproj")
+	if err != nil {
+		t.Fatalf("GetProjectTaskCounts: %v", err)
+	}
+	if open != 3 {
+		t.Errorf("open: got %d, want 3 (filed, started, failed)", open)
+	}
+	if closed != 1 {
+		t.Errorf("closed: got %d, want 1", closed)
+	}
+}
+
 func TestGetProjectRepoPath(t *testing.T) {
 	store, _ := newTestStore(t)
 	defer store.Close()
@@ -1276,5 +1318,3 @@ func TestConcurrentStoreAccess(t *testing.T) {
 		t.Errorf("expected 10 tasks, got %d", len(tasks))
 	}
 }
-
-var _ = sql.ErrNoRows // ensure sql is used

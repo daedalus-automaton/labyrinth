@@ -1,4 +1,4 @@
-module labyrinth
+module github.com/daedalus-garage/labyrinth
 
 go 1.27.2
 

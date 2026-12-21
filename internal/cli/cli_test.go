@@ -1,4 +1,4 @@
-package labyrinth
+package cli_test
 
 import (
 	"bytes"
@@ -13,16 +13,22 @@ import (
 	"testing"
 	"time"
 
+	"database/sql"
+
 	_ "modernc.org/sqlite"
+
+	"github.com/daedalus-garage/labyrinth/internal/cli"
+	"github.com/daedalus-garage/labyrinth/internal/git"
+	lstore "github.com/daedalus-garage/labyrinth/internal/store"
 )
 
-func newTestCLI(t *testing.T) (*Store, string, string, *bytes.Buffer, *bytes.Buffer) {
+func newTestCLI(t *testing.T) (*lstore.Store, string, string, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 	repoPath := filepath.Join(tmpDir, "repo")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -68,7 +74,7 @@ func runCLI(t *testing.T, dbPath string, args ...string) (string, string, int) {
 	t.Helper()
 	stdout := &bytes.Buffer{}
 	stderr := &bytes.Buffer{}
-	exitCode := Run(RunOptions{
+	exitCode := cli.Run(cli.RunOptions{
 		DBPath: dbPath,
 		Args:   args,
 		Stdout: stdout,
@@ -102,7 +108,7 @@ func TestCLIHelp(t *testing.T) {
 }
 
 func TestREADMEUsageMatchesHelp(t *testing.T) {
-	data, err := os.ReadFile("README.md")
+	data, err := os.ReadFile("../../README.md")
 	if err != nil {
 		t.Fatalf("read README.md: %v", err)
 	}
@@ -112,15 +118,24 @@ func TestREADMEUsageMatchesHelp(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	printUsageTo(&buf)
+	code := cli.Run(cli.RunOptions{
+		ConfigDir: "",
+		DBPath:    "",
+		Args:      []string{"--help"},
+		Stdout:    &buf,
+		Stderr:    &bytes.Buffer{},
+	})
+	if code != 0 {
+		t.Fatalf("cli.Run --help: exit code %d, want 0", code)
+	}
 	usage, ok := usageLinesFromHelp(buf.String())
 	if !ok {
-		t.Fatalf("printUsageTo output missing 'run' footer line: %q", buf.String())
+		t.Fatalf("help output missing 'run' footer line: %q", buf.String())
 	}
 
 	want := strings.Join(usage, "\n")
 	if block != want {
-		t.Errorf("README '## Usage' block does not match printUsageTo output\n--- README ---\n%s\n--- printUsageTo ---\n%s", block, want)
+		t.Errorf("README '## Usage' block does not match help output\n--- README ---\n%s\n--- help ---\n%s", block, want)
 	}
 }
 
@@ -257,7 +272,7 @@ func TestCLIInit(t *testing.T) {
 		t.Errorf("stderr should be empty: %s", stderr)
 	}
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -325,7 +340,7 @@ func TestCLINew(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -419,7 +434,7 @@ func TestCLINewWithGroup(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -467,7 +482,7 @@ func TestCLINewAutoRegister(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -510,7 +525,7 @@ func TestCLINewProjectFlag(t *testing.T) {
 		}
 	}
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -522,7 +537,7 @@ func TestCLINewProjectFlag(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -566,7 +581,7 @@ func TestCLIListStateFilter(t *testing.T) {
 	runCLI(t, dbPath, "new", "Task One", "--brief", "B1", "--desc", "D1")
 	runCLI(t, dbPath, "new", "Task Two", "--brief", "B2", "--desc", "D2")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -590,6 +605,72 @@ func TestCLIListStateFilter(t *testing.T) {
 	}
 	if strings.Contains(stdout, "task-one") {
 		t.Errorf("task-one should be filtered out: %s", stdout)
+	}
+}
+
+func TestCLIListStateFilterStarted(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Task One", "--brief", "B1", "--desc", "D1")
+	runCLI(t, dbPath, "new", "Task Two", "--brief", "B2", "--desc", "D2")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "", "")
+	var taskOneID int64
+	for _, tsk := range tasks {
+		if tsk.Slug == "task-one" {
+			taskOneID = tsk.ID
+			break
+		}
+	}
+	store.UpdateTaskStatus(taskOneID, "started")
+	store.Close()
+
+	stdout, stderr, code := runCLI(t, dbPath, "list", "-s", "started")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "task-one") {
+		t.Errorf("missing task-one: %s", stdout)
+	}
+	if strings.Contains(stdout, "task-two") {
+		t.Errorf("task-two should be filtered out: %s", stdout)
+	}
+}
+
+func TestCLIListStateFilterFailed(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Task One", "--brief", "B1", "--desc", "D1")
+	runCLI(t, dbPath, "new", "Task Two", "--brief", "B2", "--desc", "D2")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "", "")
+	var taskOneID int64
+	for _, tsk := range tasks {
+		if tsk.Slug == "task-one" {
+			taskOneID = tsk.ID
+			break
+		}
+	}
+	store.UpdateTaskStatus(taskOneID, "failed")
+	store.Close()
+
+	stdout, stderr, code := runCLI(t, dbPath, "list", "-s", "failed")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "task-one") {
+		t.Errorf("missing task-one: %s", stdout)
+	}
+	if strings.Contains(stdout, "task-two") {
+		t.Errorf("task-two should be filtered out: %s", stdout)
 	}
 }
 
@@ -674,7 +755,7 @@ func TestCLIListProjectFlag(t *testing.T) {
 		}
 	}
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -764,7 +845,7 @@ func TestCLIShow(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Full Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -795,7 +876,7 @@ func TestCLIShowJSON(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Full Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -841,7 +922,7 @@ func TestCLIShowProjectFlag(t *testing.T) {
 		}
 	}
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -865,7 +946,7 @@ func TestCLISetTitle(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Old Title", "--brief", "Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -878,7 +959,7 @@ func TestCLISetTitle(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -898,7 +979,7 @@ func TestCLISetBrief(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Title", "--brief", "Old Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -911,7 +992,7 @@ func TestCLISetBrief(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -928,7 +1009,7 @@ func TestCLISetGroup(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Title", "--brief", "Brief", "--desc", "Desc", "--group", "old/group")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -941,7 +1022,7 @@ func TestCLISetGroup(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -958,7 +1039,7 @@ func TestCLISetGroupClear(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Title", "--brief", "Brief", "--desc", "Desc", "--group", "some/group")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -971,7 +1052,7 @@ func TestCLISetGroupClear(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -989,7 +1070,7 @@ func TestCLISetTitleCollision(t *testing.T) {
 	runCLI(t, dbPath, "new", "Task One", "--brief", "B1", "--desc", "D1")
 	runCLI(t, dbPath, "new", "Task Two", "--brief", "B2", "--desc", "D2")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1038,7 +1119,7 @@ func TestCLISetProjectFlag(t *testing.T) {
 		}
 	}
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1053,7 +1134,7 @@ func TestCLISetProjectFlag(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1073,7 +1154,7 @@ func TestCLIState(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1086,7 +1167,7 @@ func TestCLIState(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1098,12 +1179,80 @@ func TestCLIState(t *testing.T) {
 	}
 }
 
+func TestCLIStateStarted(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "", "")
+	taskID := tasks[0].ID
+	store.Close()
+
+	beforeState := time.Now().Unix()
+	_, stderr, code := runCLI(t, dbPath, "state", strconv.FormatInt(taskID, 10), "started")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+
+	store, _, err = lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	task, _ := store.GetTaskByID(taskID)
+	store.Close()
+
+	if task.Status != "started" {
+		t.Errorf("status: %q", task.Status)
+	}
+	if task.ChangedStatusAt < beforeState {
+		t.Errorf("changed_status_at should be stamped: %d < %d", task.ChangedStatusAt, beforeState)
+	}
+}
+
+func TestCLIStateFailed(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "", "")
+	taskID := tasks[0].ID
+	store.Close()
+
+	beforeState := time.Now().Unix()
+	_, stderr, code := runCLI(t, dbPath, "state", strconv.FormatInt(taskID, 10), "failed")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+
+	store, _, err = lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	task, _ := store.GetTaskByID(taskID)
+	store.Close()
+
+	if task.Status != "failed" {
+		t.Errorf("status: %q", task.Status)
+	}
+	if task.ChangedStatusAt < beforeState {
+		t.Errorf("changed_status_at should be stamped: %d < %d", task.ChangedStatusAt, beforeState)
+	}
+}
+
 func TestCLIStateInvalid(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1125,7 +1274,7 @@ func TestCLIStateResurrectDeleted(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1136,7 +1285,7 @@ func TestCLIStateResurrectDeleted(t *testing.T) {
 	runCLI(t, dbPath, "state", strconv.FormatInt(taskID, 10), "deleted")
 	runCLI(t, dbPath, "state", strconv.FormatInt(taskID, 10), "filed")
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1174,7 +1323,7 @@ func TestCLIStateProjectFlag(t *testing.T) {
 		}
 	}
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1189,7 +1338,7 @@ func TestCLIStateProjectFlag(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1212,7 +1361,7 @@ func TestCLIAttach(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1225,7 +1374,7 @@ func TestCLIAttach(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1242,7 +1391,7 @@ func TestCLIAttachBranchNotFound(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1290,7 +1439,7 @@ func TestCLIAttachProjectFlag(t *testing.T) {
 		t.Fatalf("createBranch: %v", err)
 	}
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1305,7 +1454,7 @@ func TestCLIAttachProjectFlag(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1322,7 +1471,7 @@ func TestCLIDefer(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1335,7 +1484,7 @@ func TestCLIDefer(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1352,7 +1501,7 @@ func TestCLIDelete(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1365,7 +1514,7 @@ func TestCLIDelete(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1382,7 +1531,7 @@ func TestCLIIndex(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1395,7 +1544,7 @@ func TestCLIIndex(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1412,7 +1561,7 @@ func TestCLIPrune(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Full Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1425,7 +1574,7 @@ func TestCLIPrune(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1455,7 +1604,7 @@ func TestCLIBranches(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Task One", "--brief", "B1", "--desc", "D1")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1507,7 +1656,7 @@ func TestCLIGrade(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Graded Task", "--brief", "B", "--desc", "D")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1558,7 +1707,7 @@ func TestCLIGradeTaskRef(t *testing.T) {
 	runCLI(t, dbPath, "new", "Graded Task", "--brief", "B", "--desc", "D")
 	runCLI(t, dbPath, "new", "Other Task", "--brief", "B", "--desc", "D")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1627,7 +1776,7 @@ func TestCLIGradeBranchFlag(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Explicit Target", "--brief", "B", "--desc", "D")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1677,7 +1826,7 @@ func TestCLIGradeDefaultFlag(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Auto Detect", "--brief", "B", "--desc", "D")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1727,7 +1876,7 @@ func TestCLIGradeJSON(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "JSON Task", "--brief", "B", "--desc", "D")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1780,7 +1929,7 @@ func TestCLIGradeClosedStateUntouched(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Closed Task", "--brief", "B", "--desc", "D")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1794,7 +1943,7 @@ func TestCLIGradeClosedStateUntouched(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1838,7 +1987,7 @@ func TestCLIGradeMergedStateUntouched(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Merged Task", "--brief", "B", "--desc", "D")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1852,7 +2001,7 @@ func TestCLIGradeMergedStateUntouched(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1896,7 +2045,7 @@ func TestCLIGradeDeletedStateUntouched(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Deleted Task", "--brief", "B", "--desc", "D")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1910,7 +2059,7 @@ func TestCLIGradeDeletedStateUntouched(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1938,7 +2087,7 @@ func TestCLINonRepoProjectAttach(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1959,7 +2108,7 @@ func TestCLINonRepoProjectBranches(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -1979,7 +2128,7 @@ func TestCLINonRepoProjectGrade(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2000,7 +2149,7 @@ func TestCLINonRepoProjectStateCommandsWork(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2013,7 +2162,7 @@ func TestCLINonRepoProjectStateCommandsWork(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2030,7 +2179,7 @@ func TestCLIEditNoEditor(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2049,7 +2198,7 @@ func TestCLIEditNoEditor(t *testing.T) {
 			t.Errorf("EDITOR %q: stderr: %s", editor, stderr)
 		}
 
-		store, _, err := OpenStore(dbPath)
+		store, _, err := lstore.OpenStore(dbPath)
 		if err != nil {
 			t.Fatalf("OpenStore: %v", err)
 		}
@@ -2067,7 +2216,7 @@ func TestCLIEditMultiWordEditor(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2087,7 +2236,7 @@ func TestCLIEditMultiWordEditor(t *testing.T) {
 		t.Fatalf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2235,7 +2384,7 @@ func TestCLIGradeMutualExclusion(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Test Task", "--brief", "B", "--desc", "D")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2257,7 +2406,7 @@ func TestCLIPruneNoArgs(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2265,7 +2414,12 @@ func TestCLIPruneNoArgs(t *testing.T) {
 	created, _ := store.CreateTask("testproj", "Title", "Brief", "Full Description", "")
 	store.UpdateTaskStatus(created.ID, "merged")
 	past := time.Now().Add(-15 * 24 * time.Hour).Unix()
-	_, err = store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, past, created.ID)
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("setup db: %v", err)
+	}
+	_, err = db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, past, created.ID)
+	db.Close()
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -2279,7 +2433,7 @@ func TestCLIPruneNoArgs(t *testing.T) {
 		t.Errorf("stderr should show pruned count: %s", stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2298,7 +2452,7 @@ func TestCLIPruneExplicitTask(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2317,7 +2471,7 @@ func TestCLIPruneExplicitTask(t *testing.T) {
 		t.Errorf("explicit prune message should not say past retention: %s", stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2333,7 +2487,7 @@ func TestCLIPruneEmptyRef(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2349,7 +2503,7 @@ func TestCLIPruneEmptyRef(t *testing.T) {
 		t.Errorf("stderr: %s", stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2393,7 +2547,7 @@ func TestCLIGradeVerifyDBState(t *testing.T) {
 
 	runCLI(t, dbPath, "new", "Verify Task", "--brief", "B", "--desc", "D")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2409,7 +2563,7 @@ func TestCLIGradeVerifyDBState(t *testing.T) {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	store, _, err = OpenStore(dbPath)
+	store, _, err = lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -2469,7 +2623,7 @@ func createCommitForCLI(ctx context.Context, repoPath, message, fileName, conten
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git commit: %w: %s", err, string(out))
 	}
-	return RevParse(ctx, repoPath, "HEAD")
+	return git.RevParse(ctx, repoPath, "HEAD")
 }
 
 func createBranchForCLI(ctx context.Context, repoPath, branchName, startPoint string) error {
@@ -2498,5 +2652,3 @@ func mergeBranchForCLI(ctx context.Context, repoPath, branchName, message string
 	}
 	return nil
 }
-
-var _ = strconv.FormatInt // ensure strconv is used

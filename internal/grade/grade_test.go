@@ -1,4 +1,4 @@
-package labyrinth
+package grade_test
 
 import (
 	"context"
@@ -10,16 +10,18 @@ import (
 	"strings"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	"github.com/daedalus-garage/labyrinth/internal/git"
+	"github.com/daedalus-garage/labyrinth/internal/grade"
+	lstore "github.com/daedalus-garage/labyrinth/internal/store"
 )
 
-func newTestStoreWithRepo(t *testing.T) (*Store, string, string) {
+func newTestStoreWithRepo(t *testing.T) (*lstore.Store, string, string) {
 	t.Helper()
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 	repoPath := filepath.Join(tmpDir, "repo")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -73,7 +75,7 @@ func createCommit(ctx context.Context, repoPath, message, fileName, content stri
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git commit: %w: %s", err, string(out))
 	}
-	return RevParse(ctx, repoPath, "HEAD")
+	return git.RevParse(ctx, repoPath, "HEAD")
 }
 
 func createBranch(ctx context.Context, repoPath, branchName, startPoint string) error {
@@ -188,7 +190,7 @@ func TestGradeFastPathMerge(t *testing.T) {
 		t.Fatalf("UpdateTaskStatus: %v", err)
 	}
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -257,7 +259,7 @@ func TestGradeSquashMerge(t *testing.T) {
 		t.Fatalf("UpdateTaskStatus: %v", err)
 	}
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -313,7 +315,7 @@ func TestGradeNotMerged(t *testing.T) {
 		t.Fatalf("UpdateTaskStatus: %v", err)
 	}
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -348,7 +350,7 @@ func TestGradeNoBranch(t *testing.T) {
 		t.Fatalf("UpdateTaskStatus: %v", err)
 	}
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -382,7 +384,7 @@ func TestGradeBranchNotFound(t *testing.T) {
 		t.Fatalf("UpdateTaskStatus: %v", err)
 	}
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -446,7 +448,7 @@ func TestGradeClosedStateNotRegraded(t *testing.T) {
 		t.Fatalf("UpdateTaskStatus: %v", err)
 	}
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -458,6 +460,135 @@ func TestGradeClosedStateNotRegraded(t *testing.T) {
 	updatedTask, _ := store.GetTaskByID(task.ID)
 	if updatedTask.Status != "indexed" {
 		t.Errorf("task status should remain indexed: %q", updatedTask.Status)
+	}
+}
+
+func TestGradeStartedTask(t *testing.T) {
+	ctx := context.Background()
+	store, _, repoPath := newTestStoreWithRepo(t)
+	defer store.Close()
+
+	_, err := createCommit(ctx, repoPath, "Initial", "file.txt", "initial")
+	if err != nil {
+		t.Fatalf("create commit: %v", err)
+	}
+
+	err = createBranch(ctx, repoPath, "feature/started", "master")
+	if err != nil {
+		t.Fatalf("create branch: %v", err)
+	}
+
+	err = checkoutBranch(ctx, repoPath, "feature/started")
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+
+	_, err = createCommit(ctx, repoPath, "Feature work", "feature.txt", "feature content")
+	if err != nil {
+		t.Fatalf("feature commit: %v", err)
+	}
+
+	err = checkoutBranch(ctx, repoPath, "master")
+	if err != nil {
+		t.Fatalf("checkout master: %v", err)
+	}
+
+	err = mergeBranch(ctx, repoPath, "feature/started", "Merge feature/started")
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+
+	task, err := store.CreateTask("testproj", "Started Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	err = store.UpdateTaskBranch(task.ID, "feature/started")
+	if err != nil {
+		t.Fatalf("UpdateTaskBranch: %v", err)
+	}
+	err = store.UpdateTaskStatus(task.ID, "started")
+	if err != nil {
+		t.Fatalf("UpdateTaskStatus: %v", err)
+	}
+
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	if err != nil {
+		t.Fatalf("GradeTasks: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	if !results[0].Merged {
+		t.Errorf("expected merged=true, got false")
+	}
+
+	updatedTask, _ := store.GetTaskByID(task.ID)
+	if updatedTask.Status != "merged" {
+		t.Errorf("task status not updated to merged: %q", updatedTask.Status)
+	}
+}
+
+func TestGradeFailedTaskNotGraded(t *testing.T) {
+	ctx := context.Background()
+	store, _, repoPath := newTestStoreWithRepo(t)
+	defer store.Close()
+
+	_, err := createCommit(ctx, repoPath, "Initial", "file.txt", "initial")
+	if err != nil {
+		t.Fatalf("create commit: %v", err)
+	}
+
+	err = createBranch(ctx, repoPath, "feature/failed", "master")
+	if err != nil {
+		t.Fatalf("create branch: %v", err)
+	}
+
+	err = checkoutBranch(ctx, repoPath, "feature/failed")
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+
+	_, err = createCommit(ctx, repoPath, "Feature work", "feature.txt", "feature content")
+	if err != nil {
+		t.Fatalf("feature commit: %v", err)
+	}
+
+	err = checkoutBranch(ctx, repoPath, "master")
+	if err != nil {
+		t.Fatalf("checkout master: %v", err)
+	}
+
+	err = mergeBranch(ctx, repoPath, "feature/failed", "Merge feature/failed")
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+
+	task, err := store.CreateTask("testproj", "Failed Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	err = store.UpdateTaskBranch(task.ID, "feature/failed")
+	if err != nil {
+		t.Fatalf("UpdateTaskBranch: %v", err)
+	}
+	err = store.UpdateTaskStatus(task.ID, "failed")
+	if err != nil {
+		t.Fatalf("UpdateTaskStatus: %v", err)
+	}
+
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	if err != nil {
+		t.Fatalf("GradeTasks: %v", err)
+	}
+
+	if len(results) != 0 {
+		t.Errorf("expected 0 results for failed state, got %d", len(results))
+	}
+
+	updatedTask, _ := store.GetTaskByID(task.ID)
+	if updatedTask.Status != "failed" {
+		t.Errorf("task status should remain failed: %q", updatedTask.Status)
 	}
 }
 
@@ -520,7 +651,7 @@ func TestGradeAllFiledImplemented(t *testing.T) {
 	t3, _ := store.CreateTask("testproj", "Task Three", "B", "D", "")
 	store.UpdateTaskStatus(t3.ID, "merged")
 
-	results, err := store.GradeTasks(ctx, "testproj", nil, "", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", nil, "", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -564,7 +695,7 @@ func TestGradeContainmentInOtherBranch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	tipSHA, _ := RevParse(ctx, repoPath, "feature/absorbed")
+	tipSHA, _ := git.RevParse(ctx, repoPath, "feature/absorbed")
 
 	err = checkoutBranch(ctx, repoPath, "master")
 	if err != nil {
@@ -603,7 +734,7 @@ func TestGradeContainmentInOtherBranch(t *testing.T) {
 		t.Fatalf("UpdateTaskStatus: %v", err)
 	}
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -643,7 +774,7 @@ func TestGradePrunedTip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	_, _ = RevParse(ctx, repoPath, "feature/pruned")
+	_, _ = git.RevParse(ctx, repoPath, "feature/pruned")
 
 	err = checkoutBranch(ctx, repoPath, "master")
 	if err != nil {
@@ -660,7 +791,7 @@ func TestGradePrunedTip(t *testing.T) {
 		t.Fatalf("expire/gc: %v", err)
 	}
 
-	_, err = RevParse(ctx, repoPath, "feature/pruned")
+	_, err = git.RevParse(ctx, repoPath, "feature/pruned")
 	if err == nil {
 		t.Fatal("branch should not exist after prune")
 	}
@@ -678,7 +809,7 @@ func TestGradePrunedTip(t *testing.T) {
 		t.Fatalf("UpdateTaskStatus: %v", err)
 	}
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -752,7 +883,7 @@ func TestGradeForkPointNoiseFiltered(t *testing.T) {
 		t.Fatalf("UpdateTaskStatus: %v", err)
 	}
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -800,7 +931,7 @@ func TestGradeTargetSelectionDefault(t *testing.T) {
 	store.UpdateTaskBranch(task.ID, "feature/default")
 	store.UpdateTaskStatus(task.ID, "implemented")
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -863,7 +994,7 @@ func TestGradeTargetSelectionExplicitBranch(t *testing.T) {
 	store.UpdateTaskBranch(task.ID, "feature/explicit")
 	store.UpdateTaskStatus(task.ID, "implemented")
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "custom-base", "develop", "master", false)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "custom-base", "develop", "master", false)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -908,7 +1039,7 @@ func TestGradeAutoDetectDefault(t *testing.T) {
 	store.UpdateTaskBranch(task.ID, "feature/autodetect")
 	store.UpdateTaskStatus(task.ID, "implemented")
 
-	results, err := store.GradeTasks(ctx, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", true)
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", true)
 	if err != nil {
 		t.Fatalf("GradeTasks: %v", err)
 	}
@@ -923,7 +1054,7 @@ func TestGradeNoRepoRegistered(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -934,7 +1065,7 @@ func TestGradeNoRepoRegistered(t *testing.T) {
 	task, _ := store.CreateTask("nonrepo", "Task", "B", "D", "")
 	store.UpdateTaskStatus(task.ID, "implemented")
 
-	_, err = store.GradeTasks(ctx, "nonrepo", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	_, err = grade.GradeTasks(ctx, store, "nonrepo", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
 	if err == nil {
 		t.Fatal("expected error for non-repo project")
 	}
@@ -947,7 +1078,7 @@ func TestGradeStateCommandsWorkOnNonRepo(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
 
-	store, _, err := OpenStore(dbPath)
+	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -967,6 +1098,41 @@ func TestGradeStateCommandsWorkOnNonRepo(t *testing.T) {
 	}
 }
 
-var _ = exec.CommandContext // ensure exec is used
-var _ = filepath.Join       // ensure filepath is used
-var _ = strconv.FormatInt   // ensure strconv is used
+func TestGraderNoBranch(t *testing.T) {
+	ctx := context.Background()
+
+	grader := grade.NewGrader("/nonexistent/repo", "master")
+	result, err := grader.GradeTask(ctx, &lstore.Task{ID: 1, Slug: "unbound-task", Branch: ""})
+	if err != nil {
+		t.Fatalf("GradeTask: %v", err)
+	}
+	if result.Merged {
+		t.Error("expected merged=false for task without branch")
+	}
+	if result.Message != "no branch bound" {
+		t.Errorf("message: got %q, want %q", result.Message, "no branch bound")
+	}
+	if result.TaskID != 1 || result.TaskSlug != "unbound-task" {
+		t.Errorf("result task identity: got %d/%q", result.TaskID, result.TaskSlug)
+	}
+	if result.Branch != "" {
+		t.Errorf("branch: got %q, want empty", result.Branch)
+	}
+}
+
+func TestGraderBranchNotFound(t *testing.T) {
+	ctx := context.Background()
+
+	notARepo := t.TempDir()
+	grader := grade.NewGrader(notARepo, "master")
+	result, err := grader.GradeTask(ctx, &lstore.Task{ID: 2, Slug: "missing-branch-task", Branch: "missing"})
+	if err != nil {
+		t.Fatalf("GradeTask: %v", err)
+	}
+	if result.Merged {
+		t.Error("expected merged=false for missing branch")
+	}
+	if !strings.Contains(result.Message, "branch not found: missing") {
+		t.Errorf("message: got %q, want branch not found", result.Message)
+	}
+}
