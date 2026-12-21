@@ -114,9 +114,9 @@ func TestREADMEUsageMatchesHelp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read README.md: %v", err)
 	}
-	block, ok := readmeUsageBlock(string(data))
+	block, ok := readmeUsageCommands(string(data))
 	if !ok {
-		t.Fatal("no fenced code block found under '## Usage' heading in README.md")
+		t.Fatal("no command rows found under '## Usage' in README.md")
 	}
 
 	var buf bytes.Buffer
@@ -141,26 +141,33 @@ func TestREADMEUsageMatchesHelp(t *testing.T) {
 	}
 }
 
-func readmeUsageBlock(readme string) (string, bool) {
-	var underHeading, inBlock bool
+// readmeUsageCommands extracts the Command-column synopses of the usage table
+// under '## Usage' and returns them joined by newline, unescaping the '\|'
+// table escapes back to pipes so the result stays byte-comparable with the
+// usage lines of the help output.
+func readmeUsageCommands(readme string) (string, bool) {
+	var underHeading bool
 	var block []string
 	for _, line := range strings.Split(readme, "\n") {
-		if inBlock {
-			if line == "```" {
-				return strings.Join(block, "\n"), true
-			}
-			block = append(block, line)
-			continue
-		}
-		if underHeading && line == "```" {
-			inBlock = true
-			continue
-		}
 		if line == "## Usage" {
 			underHeading = true
+			continue
 		}
+		if !underHeading || !strings.HasPrefix(line, "| `labyrinth") {
+			continue
+		}
+		open := strings.Index(line, "`")
+		end := strings.Index(line[open+1:], "`")
+		if end < 0 {
+			continue
+		}
+		cell := line[open+1 : open+1+end]
+		block = append(block, strings.ReplaceAll(cell, `\|`, "|"))
 	}
-	return "", false
+	if len(block) == 0 {
+		return "", false
+	}
+	return strings.Join(block, "\n"), true
 }
 
 func usageLinesFromHelp(out string) ([]string, bool) {
