@@ -630,12 +630,12 @@ func TestListTasksSortOrder(t *testing.T) {
 	if len(tasks) != 3 {
 		t.Fatalf("expected 3 tasks")
 	}
-	if tasks[0].ID != t2.ID || tasks[1].ID != t1.ID || tasks[2].ID != t3.ID {
+	if tasks[0].ID != t3.ID || tasks[1].ID != t1.ID || tasks[2].ID != t2.ID {
 		t.Errorf("wrong sort order: %v", tasks)
 	}
 }
 
-func TestListTasksTiebreakerIDDesc(t *testing.T) {
+func TestListTasksTiebreakerIDAsc(t *testing.T) {
 	store, _ := newTestStore(t)
 	defer store.Close()
 
@@ -657,8 +657,8 @@ func TestListTasksTiebreakerIDDesc(t *testing.T) {
 	if len(tasks) != 3 {
 		t.Fatalf("expected 3 tasks")
 	}
-	if tasks[0].ID != t3.ID || tasks[1].ID != t2.ID || tasks[2].ID != t1.ID {
-		t.Errorf("ties should break by id DESC: %v", tasks)
+	if tasks[0].ID != t1.ID || tasks[1].ID != t2.ID || tasks[2].ID != t3.ID {
+		t.Errorf("ties should break by id ASC: %v", tasks)
 	}
 }
 
