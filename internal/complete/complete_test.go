@@ -173,7 +173,7 @@ func TestRunCompleteStateStates(t *testing.T) {
 		t.Fatalf("RunComplete: %v", err)
 	}
 
-	expectedStates := []string{"filed", "implemented", "merged", "indexed", "deleted", "deferred"}
+	expectedStates := []string{"filed", "started", "implemented", "merged", "indexed", "deleted", "deferred", "failed"}
 	for _, state := range expectedStates {
 		if !strings.Contains(output, state) {
 			t.Errorf("missing state %q in output", state)
@@ -227,7 +227,7 @@ func TestRunCompleteListStateFlag(t *testing.T) {
 		t.Fatalf("RunComplete: %v", err)
 	}
 
-	expectedStates := []string{"filed", "implemented", "merged", "indexed", "deleted", "deferred"}
+	expectedStates := []string{"filed", "started", "implemented", "merged", "indexed", "deleted", "deferred", "failed"}
 	for _, state := range expectedStates {
 		if !strings.Contains(output, state) {
 			t.Errorf("missing state %q in output", state)

@@ -461,7 +461,7 @@ func (s *Store) GetDistinctGroupPaths(project string) ([]string, error) {
 func (s *Store) GetProjectTaskCounts(project string) (open, closed int, err error) {
 	row := s.db.QueryRow(
 		`SELECT 
-			SUM(CASE WHEN status IN ('filed', 'implemented', 'deferred') THEN 1 ELSE 0 END),
+			SUM(CASE WHEN status IN ('filed', 'started', 'implemented', 'deferred', 'failed') THEN 1 ELSE 0 END),
 			SUM(CASE WHEN status IN ('merged', 'indexed', 'deleted') THEN 1 ELSE 0 END)
 		 FROM tasks WHERE project = ?`, project,
 	)

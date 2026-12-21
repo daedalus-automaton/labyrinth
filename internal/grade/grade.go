@@ -239,7 +239,7 @@ func GradeTasks(ctx context.Context, st *store.Store, project string, taskRefs [
 			if err != nil {
 				return nil, err
 			}
-			if t.Status == "filed" || t.Status == "implemented" {
+			if t.Status == "filed" || t.Status == "started" || t.Status == "implemented" {
 				tasks = append(tasks, t)
 			}
 		}
@@ -265,7 +265,7 @@ func GradeTasks(ctx context.Context, st *store.Store, project string, taskRefs [
 func filterTasksForGrading(tasks []*store.Task) []*store.Task {
 	var filtered []*store.Task
 	for _, t := range tasks {
-		if t.Status == "filed" || t.Status == "implemented" {
+		if t.Status == "filed" || t.Status == "started" || t.Status == "implemented" {
 			filtered = append(filtered, t)
 		}
 	}

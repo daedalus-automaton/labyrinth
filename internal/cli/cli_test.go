@@ -608,6 +608,72 @@ func TestCLIListStateFilter(t *testing.T) {
 	}
 }
 
+func TestCLIListStateFilterStarted(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Task One", "--brief", "B1", "--desc", "D1")
+	runCLI(t, dbPath, "new", "Task Two", "--brief", "B2", "--desc", "D2")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "", "")
+	var taskOneID int64
+	for _, tsk := range tasks {
+		if tsk.Slug == "task-one" {
+			taskOneID = tsk.ID
+			break
+		}
+	}
+	store.UpdateTaskStatus(taskOneID, "started")
+	store.Close()
+
+	stdout, stderr, code := runCLI(t, dbPath, "list", "-s", "started")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "task-one") {
+		t.Errorf("missing task-one: %s", stdout)
+	}
+	if strings.Contains(stdout, "task-two") {
+		t.Errorf("task-two should be filtered out: %s", stdout)
+	}
+}
+
+func TestCLIListStateFilterFailed(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Task One", "--brief", "B1", "--desc", "D1")
+	runCLI(t, dbPath, "new", "Task Two", "--brief", "B2", "--desc", "D2")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "", "")
+	var taskOneID int64
+	for _, tsk := range tasks {
+		if tsk.Slug == "task-one" {
+			taskOneID = tsk.ID
+			break
+		}
+	}
+	store.UpdateTaskStatus(taskOneID, "failed")
+	store.Close()
+
+	stdout, stderr, code := runCLI(t, dbPath, "list", "-s", "failed")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "task-one") {
+		t.Errorf("missing task-one: %s", stdout)
+	}
+	if strings.Contains(stdout, "task-two") {
+		t.Errorf("task-two should be filtered out: %s", stdout)
+	}
+}
+
 func TestCLIListGroupFilter(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 
@@ -1110,6 +1176,74 @@ func TestCLIState(t *testing.T) {
 
 	if task.Status != "implemented" {
 		t.Errorf("status: %q", task.Status)
+	}
+}
+
+func TestCLIStateStarted(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "", "")
+	taskID := tasks[0].ID
+	store.Close()
+
+	beforeState := time.Now().Unix()
+	_, stderr, code := runCLI(t, dbPath, "state", strconv.FormatInt(taskID, 10), "started")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+
+	store, _, err = lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	task, _ := store.GetTaskByID(taskID)
+	store.Close()
+
+	if task.Status != "started" {
+		t.Errorf("status: %q", task.Status)
+	}
+	if task.ChangedStatusAt < beforeState {
+		t.Errorf("changed_status_at should be stamped: %d < %d", task.ChangedStatusAt, beforeState)
+	}
+}
+
+func TestCLIStateFailed(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "", "")
+	taskID := tasks[0].ID
+	store.Close()
+
+	beforeState := time.Now().Unix()
+	_, stderr, code := runCLI(t, dbPath, "state", strconv.FormatInt(taskID, 10), "failed")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+
+	store, _, err = lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	task, _ := store.GetTaskByID(taskID)
+	store.Close()
+
+	if task.Status != "failed" {
+		t.Errorf("status: %q", task.Status)
+	}
+	if task.ChangedStatusAt < beforeState {
+		t.Errorf("changed_status_at should be stamped: %d < %d", task.ChangedStatusAt, beforeState)
 	}
 }
 

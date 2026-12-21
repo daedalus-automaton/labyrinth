@@ -224,7 +224,7 @@ func printFlags(subcmd string) {
 }
 
 func printStates() {
-	states := []string{"filed", "implemented", "merged", "indexed", "deleted", "deferred"}
+	states := []string{"filed", "started", "implemented", "merged", "indexed", "deleted", "deferred", "failed"}
 	for _, s := range states {
 		fmt.Println(s)
 	}
