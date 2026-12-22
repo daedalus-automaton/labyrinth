@@ -240,9 +240,10 @@ func cmdState(ctx context.Context, st *store.Store, ref, status, project string,
 	validStates := map[string]bool{
 		"filed": true, "started": true, "implemented": true, "merged": true,
 		"indexed": true, "deleted": true, "deferred": true, "failed": true,
+		"undefined": true,
 	}
 	if !validStates[status] {
-		fmt.Fprintf(stderr, "labyrinth: invalid state: %s (must be one of: filed, started, implemented, merged, indexed, deleted, deferred, failed)\n", status)
+		fmt.Fprintf(stderr, "labyrinth: invalid state: %s (must be one of: filed, started, implemented, merged, indexed, deleted, deferred, failed, undefined)\n", status)
 		return 1
 	}
 	project, err := resolveProject(st, project)

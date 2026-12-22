@@ -883,6 +883,69 @@ func TestCLIProjectsJSON(t *testing.T) {
 	}
 }
 
+func TestCLIProjectsJSONOpenCountIncludesUndefined(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "test.db")
+	repoPath := filepath.Join(tmpDir, "repo")
+
+	err := os.MkdirAll(repoPath, 0o755)
+	if err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	ctx := context.Background()
+	cmds := [][]string{
+		{"git", "init"},
+		{"git", "config", "user.email", "test@example.com"},
+		{"git", "config", "user.name", "Test User"},
+		{"git", "commit", "--allow-empty", "-m", "Initial commit"},
+	}
+	for _, args := range cmds {
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Dir = repoPath
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v: %s", strings.Join(args, " "), err, string(out))
+		}
+	}
+
+	t.Chdir(repoPath)
+
+	runCLI(t, dbPath, "init")
+
+	// Create tasks with different statuses
+	runCLI(t, dbPath, "new", "Task Filed", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Task Started", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Task Failed", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Task Undefined", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Task Merged", "--brief", "B", "--desc", "D")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "", "")
+	// Update statuses
+	store.UpdateTaskStatus(tasks[1].ID, "started")   // Task Started
+	store.UpdateTaskStatus(tasks[2].ID, "failed")    // Task Failed
+	store.UpdateTaskStatus(tasks[3].ID, "undefined") // Task Undefined
+	store.UpdateTaskStatus(tasks[4].ID, "merged")    // Task Merged
+	store.Close()
+
+	stdout, stderr, code := runCLI(t, dbPath, "projects", "--json")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	// open: filed, started, failed, undefined = 4
+	if !strings.Contains(stdout, "\"open\":4") && !strings.Contains(stdout, "\"open\": 4") {
+		t.Errorf("expected open count 4 in JSON output: %s", stdout)
+	}
+	// closed: merged = 1
+	if !strings.Contains(stdout, "\"closed\":1") && !strings.Contains(stdout, "\"closed\": 1") {
+		t.Errorf("expected closed count 1 in JSON output: %s", stdout)
+	}
+}
+
 func TestCLIShow(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 
@@ -1290,6 +1353,36 @@ func TestCLIStateFailed(t *testing.T) {
 	}
 }
 
+func TestCLIStateUndefined(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "", "")
+	taskID := tasks[0].ID
+	store.Close()
+
+	_, stderr, code := runCLI(t, dbPath, "state", strconv.FormatInt(taskID, 10), "undefined")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+
+	store, _, err = lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	task, _ := store.GetTaskByID(taskID)
+	store.Close()
+
+	if task.Status != "undefined" {
+		t.Errorf("status: got %q, want %q", task.Status, "undefined")
+	}
+}
+
 func TestCLIStateInvalid(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 
@@ -1308,7 +1401,11 @@ func TestCLIStateInvalid(t *testing.T) {
 		t.Errorf("exit code: got %d, want 1", code)
 	}
 	if !strings.Contains(stderr, "invalid state") {
-		t.Errorf("stderr: %s", stderr)
+		t.Errorf("stderr missing 'invalid state': %s", stderr)
+	}
+	// Error message should include the updated list of valid states including "undefined"
+	if !strings.Contains(stderr, "undefined") {
+		t.Errorf("stderr should list 'undefined' as valid state: %s", stderr)
 	}
 }
 

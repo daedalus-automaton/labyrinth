@@ -1185,6 +1185,42 @@ func TestGetProjectTaskCountsStartedFailed(t *testing.T) {
 	}
 }
 
+func TestGetProjectTaskCountsUndefined(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	t1, _ := store.CreateTask("testproj", "Task 1", "B", "D", "")
+	t2, _ := store.CreateTask("testproj", "Task 2", "B", "D", "")
+	t3, _ := store.CreateTask("testproj", "Task 3", "B", "D", "")
+	t4, _ := store.CreateTask("testproj", "Task 4", "B", "D", "")
+	t5, _ := store.CreateTask("testproj", "Task 5", "B", "D", "")
+
+	store.UpdateTaskStatus(t1.ID, "started")
+	store.UpdateTaskStatus(t2.ID, "failed")
+	store.UpdateTaskStatus(t3.ID, "undefined")
+	store.UpdateTaskStatus(t4.ID, "merged")
+	store.UpdateTaskStatus(t5.ID, "filed")
+
+	t5Task, _ := store.GetTaskByID(t5.ID)
+	if t5Task.Status != "filed" {
+		t.Errorf("t5 status: got %q, want %q", t5Task.Status, "filed")
+	}
+
+	open, closed, err := store.GetProjectTaskCounts("testproj")
+	if err != nil {
+		t.Fatalf("GetProjectTaskCounts: %v", err)
+	}
+	// open: filed, started, failed, undefined = 4
+	if open != 4 {
+		t.Errorf("open: got %d, want 4 (filed, started, failed, undefined)", open)
+	}
+	// closed: merged = 1
+	if closed != 1 {
+		t.Errorf("closed: got %d, want 1", closed)
+	}
+}
+
 func TestGetProjectRepoPath(t *testing.T) {
 	store, _ := newTestStore(t)
 	defer store.Close()

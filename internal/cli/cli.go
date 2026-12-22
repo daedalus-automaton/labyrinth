@@ -272,7 +272,7 @@ func Run(opts RunOptions) int {
 			return 1
 		}
 		if len(subArgs) < 2 {
-			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth state <task> <filed|started|implemented|merged|indexed|deleted|deferred|failed> [-p <project>]")
+			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth state <task> <filed|started|implemented|merged|indexed|deleted|deferred|failed|undefined> [-p <project>]")
 			return 1
 		}
 		return cmdState(ctx, st, subArgs[0], subArgs[1], project, stderr)
