@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -112,7 +113,7 @@ func TestCreateTask(t *testing.T) {
 
 	store.RegisterProject("testproj", "/path/to/repo")
 
-	task, err := store.CreateTask("testproj", "Test Task", "Brief description", "Full description", "group/path")
+	task, err := store.CreateTask("testproj", "Test Task", "Brief description", "Full description", "high")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -129,8 +130,8 @@ func TestCreateTask(t *testing.T) {
 	if task.Status != "filed" {
 		t.Errorf("status: got %q, want %q", task.Status, "filed")
 	}
-	if task.GroupPath != "group/path" {
-		t.Errorf("group_path: got %q, want %q", task.GroupPath, "group/path")
+	if task.Effort != "high" {
+		t.Errorf("effort: got %q, want %q", task.Effort, "high")
 	}
 	if task.UUID == "" {
 		t.Error("uuid should be generated")
@@ -261,7 +262,7 @@ func TestGetTaskByID(t *testing.T) {
 	defer store.Close()
 
 	store.RegisterProject("testproj", "/path/to/repo")
-	created, err := store.CreateTask("testproj", "Test Task", "Brief", "Desc", "group/path")
+	created, err := store.CreateTask("testproj", "Test Task", "Brief", "Desc", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -532,11 +533,11 @@ func TestListTasks(t *testing.T) {
 	defer store.Close()
 
 	store.RegisterProject("testproj", "/path/to/repo")
-	store.CreateTask("testproj", "Task A", "Brief A", "Desc A", "group/1")
-	store.CreateTask("testproj", "Task B", "Brief B", "Desc B", "group/2")
-	store.CreateTask("testproj", "Task C", "Brief C", "Desc C", "group/1")
+	store.CreateTask("testproj", "Task A", "Brief A", "Desc A", "")
+	store.CreateTask("testproj", "Task B", "Brief B", "Desc B", "")
+	store.CreateTask("testproj", "Task C", "Brief C", "Desc C", "")
 
-	tasks, err := store.ListTasks("testproj", "", "")
+	tasks, err := store.ListTasks("testproj", "")
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
@@ -557,7 +558,7 @@ func TestListTasksStateFilter(t *testing.T) {
 	store.UpdateTaskStatus(t2.ID, "implemented")
 	store.UpdateTaskStatus(t3.ID, "merged")
 
-	tasks, err := store.ListTasks("testproj", "filed", "")
+	tasks, err := store.ListTasks("testproj", "filed")
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
@@ -565,7 +566,7 @@ func TestListTasksStateFilter(t *testing.T) {
 		t.Errorf("expected 1 filed task, got %d: %+v", len(tasks), tasks)
 	}
 
-	tasks, err = store.ListTasks("testproj", "implemented", "")
+	tasks, err = store.ListTasks("testproj", "implemented")
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
@@ -574,26 +575,40 @@ func TestListTasksStateFilter(t *testing.T) {
 	}
 }
 
-func TestListTasksGroupFilter(t *testing.T) {
+// ListTasks carries no effort filter (strict CRU): every task of the project
+// comes back with its effort stored verbatim, unset staying the empty string.
+func TestListTasksEffortVerbatim(t *testing.T) {
 	store, _ := newTestStore(t)
 	defer store.Close()
 
 	store.RegisterProject("testproj", "/path/to/repo")
-	store.CreateTask("testproj", "Task A", "B", "D", "group/1")
-	store.CreateTask("testproj", "Task B", "B", "D", "group/1")
-	store.CreateTask("testproj", "Task C", "B", "D", "group/2")
+	builtin, _ := store.CreateTask("testproj", "Task A", "B", "D", "high")
+	custom, _ := store.CreateTask("testproj", "Task B", "B", "D", "sprint-critical")
+	unset, _ := store.CreateTask("testproj", "Task C", "B", "D", "")
 
-	tasks, err := store.ListTasks("testproj", "", "group/1")
+	tasks, err := store.ListTasks("testproj", "")
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
-	if len(tasks) != 2 {
-		t.Errorf("expected 2 tasks in group/1, got %d", len(tasks))
+	if len(tasks) != 3 {
+		t.Fatalf("expected 3 tasks, got %d", len(tasks))
 	}
+
+	byID := make(map[int64]*Task, len(tasks))
 	for _, task := range tasks {
-		if task.GroupPath != "group/1" {
-			t.Errorf("task %d has wrong group: %q", task.ID, task.GroupPath)
-		}
+		byID[task.ID] = task
+	}
+	if got := byID[builtin.ID].Effort; got != "high" {
+		t.Errorf("builtin effort not stored: got %q, want %q", got, "high")
+	}
+	if got := byID[custom.ID].Effort; got != "sprint-critical" {
+		t.Errorf("custom effort not stored verbatim: got %q, want %q", got, "sprint-critical")
+	}
+	if got := byID[unset.ID].Effort; got != "" {
+		t.Errorf("unset effort should store empty, got %q", got)
+	}
+	if got := byID[unset.ID].EffectiveEffort(); got != "low" {
+		t.Errorf("unset effort should read low, got %q", got)
 	}
 }
 
@@ -623,7 +638,7 @@ func TestListTasksSortOrder(t *testing.T) {
 		t.Fatalf("stamp t3: %v", err)
 	}
 
-	tasks, err := store.ListTasks("testproj", "", "")
+	tasks, err := store.ListTasks("testproj", "")
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
@@ -650,7 +665,7 @@ func TestListTasksTiebreakerIDAsc(t *testing.T) {
 		t.Fatalf("stamp all: %v", err)
 	}
 
-	tasks, err := store.ListTasks("testproj", "", "")
+	tasks, err := store.ListTasks("testproj", "")
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
@@ -740,31 +755,50 @@ func TestUpdateTaskFieldsBrief(t *testing.T) {
 	}
 }
 
-func TestUpdateTaskFieldsGroup(t *testing.T) {
+func TestUpdateTaskFieldsEffort(t *testing.T) {
 	store, _ := newTestStore(t)
 	defer store.Close()
 
 	store.RegisterProject("testproj", "/path/to/repo")
-	created, _ := store.CreateTask("testproj", "Title", "Brief", "Desc", "old/group")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Desc", "medium")
 
-	newGroup := "new/group"
-	err := store.UpdateTaskFields(created.ID, nil, nil, &newGroup)
+	newEffort := "high"
+	err := store.UpdateTaskFields(created.ID, nil, nil, &newEffort)
 	if err != nil {
 		t.Fatalf("UpdateTaskFields: %v", err)
 	}
 
 	task, _ := store.GetTaskByID(created.ID)
-	if task.GroupPath != "new/group" {
-		t.Errorf("group not updated: %q", task.GroupPath)
+	if task.Effort != "high" {
+		t.Errorf("effort not updated: %q", task.Effort)
 	}
 }
 
-func TestUpdateTaskFieldsGroupClear(t *testing.T) {
+func TestUpdateTaskFieldsEffortCustom(t *testing.T) {
 	store, _ := newTestStore(t)
 	defer store.Close()
 
 	store.RegisterProject("testproj", "/path/to/repo")
-	created, _ := store.CreateTask("testproj", "Title", "Brief", "Desc", "some/group")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Desc", "")
+
+	custom := "sprint-critical"
+	err := store.UpdateTaskFields(created.ID, nil, nil, &custom)
+	if err != nil {
+		t.Fatalf("UpdateTaskFields: %v", err)
+	}
+
+	task, _ := store.GetTaskByID(created.ID)
+	if task.Effort != "sprint-critical" {
+		t.Errorf("custom effort not stored verbatim: %q", task.Effort)
+	}
+}
+
+func TestUpdateTaskFieldsEffortReset(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, _ := store.CreateTask("testproj", "Title", "Brief", "Desc", "high")
 
 	empty := ""
 	err := store.UpdateTaskFields(created.ID, nil, nil, &empty)
@@ -773,8 +807,11 @@ func TestUpdateTaskFieldsGroupClear(t *testing.T) {
 	}
 
 	task, _ := store.GetTaskByID(created.ID)
-	if task.GroupPath != "" {
-		t.Errorf("group not cleared: %q", task.GroupPath)
+	if task.Effort != "" {
+		t.Errorf("reset effort should store empty, got %q", task.Effort)
+	}
+	if task.EffectiveEffort() != "low" {
+		t.Errorf("reset effort should read low, got %q", task.EffectiveEffort())
 	}
 }
 
@@ -1106,25 +1143,117 @@ func TestPruneTasksNoArgsRunsSweep(t *testing.T) {
 	}
 }
 
-func TestGetDistinctGroupPaths(t *testing.T) {
+func TestGetDistinctEfforts(t *testing.T) {
 	store, _ := newTestStore(t)
 	defer store.Close()
 
 	store.RegisterProject("testproj", "/path/to/repo")
-	store.CreateTask("testproj", "Task 1", "B", "D", "group/a")
-	store.CreateTask("testproj", "Task 2", "B", "D", "group/b")
-	store.CreateTask("testproj", "Task 3", "B", "D", "group/a")
-	store.CreateTask("testproj", "Task 4", "B", "D", "")
+	store.CreateTask("testproj", "Task 1", "B", "D", "medium")
+	store.CreateTask("testproj", "Task 2", "B", "D", "low-effort")
+	store.CreateTask("testproj", "Task 3", "B", "D", "low")
+	store.CreateTask("testproj", "Task 4", "B", "D", "medium")
+	store.CreateTask("testproj", "Task 5", "B", "D", "")
 
-	groups, err := store.GetDistinctGroupPaths("testproj")
+	efforts, err := store.GetDistinctEfforts("testproj")
 	if err != nil {
-		t.Fatalf("GetDistinctGroupPaths: %v", err)
+		t.Fatalf("GetDistinctEfforts: %v", err)
 	}
-	if len(groups) != 2 {
-		t.Errorf("expected 2 groups, got %d: %v", len(groups), groups)
+	if len(efforts) != 3 {
+		t.Errorf("expected 3 distinct efforts (unset excluded), got %d: %v", len(efforts), efforts)
 	}
-	if groups[0] != "group/a" || groups[1] != "group/b" {
-		t.Errorf("unexpected groups: %v", groups)
+	if efforts[0] != "low" || efforts[1] != "low-effort" || efforts[2] != "medium" {
+		t.Errorf("unexpected efforts (want sorted): %v", efforts)
+	}
+}
+
+func TestOpenStoreMigratesPreEffortSchema(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "legacy.db")
+
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	_, err = raw.Exec(`
+		CREATE TABLE projects (
+			name      TEXT PRIMARY KEY,
+			repo_path TEXT NOT NULL DEFAULT ''
+		);
+		CREATE TABLE tasks (
+			id                INTEGER PRIMARY KEY,
+			uuid              TEXT NOT NULL,
+			project           TEXT NOT NULL REFERENCES projects(name),
+			slug              TEXT NOT NULL,
+			title             TEXT NOT NULL,
+			brief             TEXT NOT NULL DEFAULT '',
+			full_desc         TEXT NOT NULL DEFAULT '',
+			status            TEXT NOT NULL DEFAULT 'filed',
+			branch            TEXT,
+			date_filed        INTEGER NOT NULL,
+			changed_status_at INTEGER NOT NULL,
+			group_path        TEXT NOT NULL DEFAULT ''
+		);
+		CREATE UNIQUE INDEX idx_tasks_project_slug ON tasks(project, slug);
+	`)
+	if err != nil {
+		t.Fatalf("legacy schema: %v", err)
+	}
+	now := time.Now().Unix()
+	if _, err := raw.Exec(`INSERT INTO projects (name, repo_path) VALUES ('legacy', '/path/legacy')`); err != nil {
+		t.Fatalf("insert legacy project: %v", err)
+	}
+	if _, err := raw.Exec(`INSERT INTO tasks (uuid, project, slug, title, brief, full_desc, status, date_filed, changed_status_at, group_path)
+		VALUES ('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'legacy', 'old-task', 'Old Task', 'Brief', 'Desc', 'filed', ?, ?, 'old/group')`, now, now); err != nil {
+		t.Fatalf("insert legacy task: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close legacy db: %v", err)
+	}
+
+	st, pruned, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore on pre-effort db: %v", err)
+	}
+	defer st.Close()
+	if pruned != 0 {
+		t.Errorf("open task should survive migration, pruned %d", pruned)
+	}
+
+	columns := make(map[string]bool)
+	rows, err := st.db.Query(`PRAGMA table_info(tasks)`)
+	if err != nil {
+		t.Fatalf("table_info: %v", err)
+	}
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, ctype string
+		var dflt any
+		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			t.Fatalf("scan table_info: %v", err)
+		}
+		columns[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("table_info rows: %v", err)
+	}
+	rows.Close()
+
+	if !columns["effort"] {
+		t.Errorf("effort column missing after migration: %v", columns)
+	}
+	if columns["group_path"] {
+		t.Errorf("group_path column should be dropped after migration: %v", columns)
+	}
+
+	task, err := st.GetTaskByID(1)
+	if err != nil {
+		t.Fatalf("GetTaskByID after migration: %v", err)
+	}
+	if task.Effort != "" {
+		t.Errorf("migrated task effort should stay unset, got %q", task.Effort)
+	}
+	if task.EffectiveEffort() != "low" {
+		t.Errorf("migrated task should read low, got %q", task.EffectiveEffort())
 	}
 }
 
@@ -1185,6 +1314,42 @@ func TestGetProjectTaskCountsStartedFailed(t *testing.T) {
 	}
 }
 
+func TestGetProjectTaskCountsUndefined(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	t1, _ := store.CreateTask("testproj", "Task 1", "B", "D", "")
+	t2, _ := store.CreateTask("testproj", "Task 2", "B", "D", "")
+	t3, _ := store.CreateTask("testproj", "Task 3", "B", "D", "")
+	t4, _ := store.CreateTask("testproj", "Task 4", "B", "D", "")
+	t5, _ := store.CreateTask("testproj", "Task 5", "B", "D", "")
+
+	store.UpdateTaskStatus(t1.ID, "started")
+	store.UpdateTaskStatus(t2.ID, "failed")
+	store.UpdateTaskStatus(t3.ID, "undefined")
+	store.UpdateTaskStatus(t4.ID, "merged")
+	store.UpdateTaskStatus(t5.ID, "filed")
+
+	t5Task, _ := store.GetTaskByID(t5.ID)
+	if t5Task.Status != "filed" {
+		t.Errorf("t5 status: got %q, want %q", t5Task.Status, "filed")
+	}
+
+	open, closed, err := store.GetProjectTaskCounts("testproj")
+	if err != nil {
+		t.Fatalf("GetProjectTaskCounts: %v", err)
+	}
+	// open: filed, started, failed, undefined = 4
+	if open != 4 {
+		t.Errorf("open: got %d, want 4 (filed, started, failed, undefined)", open)
+	}
+	// closed: merged = 1
+	if closed != 1 {
+		t.Errorf("closed: got %d, want 1", closed)
+	}
+}
+
 func TestGetProjectRepoPath(t *testing.T) {
 	store, _ := newTestStore(t)
 	defer store.Close()
@@ -1233,7 +1398,7 @@ func TestOpenStoreReadOnly(t *testing.T) {
 	}
 	defer roStore.Close()
 
-	tasks, err := roStore.ListTasks("testproj", "", "")
+	tasks, err := roStore.ListTasks("testproj", "")
 	if err != nil {
 		t.Fatalf("ListTasks on readonly: %v", err)
 	}
@@ -1310,7 +1475,7 @@ func TestConcurrentStoreAccess(t *testing.T) {
 		<-done
 	}
 
-	tasks, err := store.ListTasks("testproj", "", "")
+	tasks, err := store.ListTasks("testproj", "")
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}

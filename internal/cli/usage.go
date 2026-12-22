@@ -8,13 +8,13 @@ import (
 func printUsageTo(w io.Writer) {
 	fmt.Fprintln(w, `usage: labyrinth [-v | --version] [-h | --help]
        labyrinth init
-       labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--group <path>]
-       labyrinth list [-s <state>] [--json] [-p <project>] [--group <path>]
+       labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--effort <level>]
+       labyrinth list [-s <state>] [--json] [-p <project>]
        labyrinth projects [--json]
        labyrinth show <task> [--json] [-p <project>]
-       labyrinth set <task> [--title <t>] [--brief <b>] [--group <path>] [-p <project>]
+       labyrinth set <task> [--title <t>] [--brief <b>] [--effort <level>] [-p <project>]
        labyrinth edit <task> [-p <project>]
-       labyrinth state <task> <filed|started|implemented|merged|indexed|deleted|deferred|failed> [-p <project>]
+       labyrinth state <task> <filed|started|implemented|merged|indexed|deleted|deferred|failed|undefined> [-p <project>]
        labyrinth attach <task> <branch-ref> [-p <project>]
        labyrinth defer <task> [-p <project>]
        labyrinth delete <task> [-p <project>]

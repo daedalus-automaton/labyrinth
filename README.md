@@ -6,15 +6,15 @@ A fully CLI-managed task manager: create, track, grade, and close tasks with an 
 
 ## Data model
 
-Tasks live in one local store (config `db_path`, default `~/.local/share/labyrinth/labyrinth.db`), created on first open. Each task carries: `id`, `uuid` (generated at creation), `project`, `slug` (unique per project), `title`, `brief`, `full_desc`, `status`, `branch` (set by `attach`; grading input), `date_filed` (unix seconds), `changed_status_at` (unix seconds, updated on every status change), and `group_path` (`''` = ungrouped).
+Tasks live in one local store (config `db_path`, default `~/.local/share/labyrinth/labyrinth.db`), created on first open. Each task carries: `id`, `uuid` (generated at creation), `project`, `slug` (unique per project), `title`, `brief`, `full_desc`, `status`, `branch` (set by `attach`; grading input), `date_filed` (unix seconds), `changed_status_at` (unix seconds, updated on every status change), and `effort` (free-form level: built-ins `low`, `medium`, `high`, custom values stored verbatim; unset/empty reads as `low`).
 
-- States: `filed` (created, no work), `started` (work picked up and begun, nothing branch-ready), `implemented` (work exists on a branch, unverified), `merged` (grading verified the work reached the target), `indexed` (closed), `deleted` (discarded — the task is retained for the audit trail), `deferred` (parked), `failed` (the latest implementation attempt did not land — retryable via a free transition back to `filed`/`started`).
+- States: `filed` (created, no work), `started` (work picked up and begun, nothing branch-ready), `implemented` (work exists on a branch, unverified), `merged` (grading verified the work reached the target), `indexed` (closed), `deleted` (discarded — the task is retained for the audit trail), `deferred` (parked), `failed` (the latest implementation attempt did not land — retryable via a free transition back to `filed`/`started`), `undefined` (filed but not execution-ready — has open questions).
 - Timestamps are unix seconds internally, rendered local-timezone in all output.
 - One store serves every project; every command operates on one project (repo-root basename, `-p <name>` override). `init` registers the project from the current repo root; `new` auto-registers when run inside a repo.
 
 ## Retention
 
-- Open tasks (`filed`, `started`, `implemented`, `deferred`, `failed`) are never touched automatically — their `full_desc` is only ever cleared by an explicit `prune <task>…`.
+- Open tasks (`filed`, `started`, `implemented`, `deferred`, `failed`, `undefined`) are never touched automatically — their `full_desc` is only ever cleared by an explicit `prune <task>…`.
 - Closed tasks (`merged`, `indexed`, `deleted`) keep `full_desc` for 14 days after `changed_status_at`, then a lazy sweep (a single idempotent pass run on every invocation, before any output) trims `full_desc` to empty — the brief is kept permanently.
 - The sweep only ever matches tasks violating retention (closed + old + `full_desc` non-empty); a second run is a no-op.
 - When the sweep trims anything it prints `pruned N task(s) past retention` to stderr (N > 0); silent otherwise.
@@ -28,13 +28,13 @@ Tasks live in one local store (config `db_path`, default `~/.local/share/labyrin
 |---|---|
 | `labyrinth [-v \| --version] [-h \| --help]` | global banner: `-v`/`--version` and `-h`/`--help` short-circuit before subcommand parsing (see the `version` and `help` rows). |
 | `labyrinth init` | registers the project from the current repo root (`git rev-parse --show-toplevel` → name + `repo_path`), idempotent. |
-| `labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--group <path>]` | creates a task: title, `--brief`, and `--desc` are all required (missing → usage error); a uuid is generated at creation and stored with the task; slug derived from the title (lowercase kebab-case, ASCII-only — non-ASCII dropped, spaces → `-`, runs collapsed, ≤ 64 chars), an empty derivation (title with no ASCII alphanumerics) falls back to the task's bare uuid; duplicate slug → hard error; `date_filed` = now, status `filed`; auto-registers the project from the current repo root when missing; `--desc` fills `full_desc`; `--group` sets `group_path` (default `''`, ungrouped). |
-| `labyrinth list [-s <state>] [--json] [-p <project>] [--group <path>]` | prints a table: `ID␣│␣STATUS␣│␣GROUP␣│␣SLUG␣│␣CHANGED` (changed-status date), sorted by `changed_status_at` desc; `-s` filters by state; `-g`/`--group` filters by exact `group_path` match. |
+| `labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--effort <level>]` | creates a task: title, `--brief`, and `--desc` are all required (missing → usage error); a uuid is generated at creation and stored with the task; slug derived from the title (lowercase kebab-case, ASCII-only — non-ASCII dropped, spaces → `-`, runs collapsed, ≤ 64 chars), an empty derivation (title with no ASCII alphanumerics) falls back to the task's bare uuid; duplicate slug → hard error; `date_filed` = now, status `filed`; auto-registers the project from the current repo root when missing; `--desc` fills `full_desc`; `--effort` sets the effort level (built-ins `low`, `medium`, `high`, custom values stored verbatim; default unset → `low`). |
+| `labyrinth list [-s <state>] [--json] [-p <project>]` | prints a table: `ID␣│␣STATUS␣│␣EFFORT␣│␣SLUG␣│␣CHANGED` (changed-status date), sorted by `changed_status_at` asc; `-s` filters by state. |
 | `labyrinth projects [--json]` | prints a table: `PROJECT␣│␣OPEN␣│␣CLOSED` task counts. |
 | `labyrinth show <task> [--json] [-p <project>]` | prints all fields including `full_desc`. |
-| `labyrinth set <task> [--title <t>] [--brief <b>] [--group <path>] [-p <project>]` | updates title/brief/group in place (reslugs on title change, collision-checked); `--group -` clears the group. |
+| `labyrinth set <task> [--title <t>] [--brief <b>] [--effort <level>] [-p <project>]` | updates title/brief/effort in place (reslugs on title change, collision-checked); `--effort -` resets the effort to `low`. |
 | `labyrinth edit <task> [-p <project>]` | opens `full_desc` in `$EDITOR`; `$EDITOR` unset → clean error. |
-| `labyrinth state <task> <filed\|started\|implemented\|merged\|indexed\|deleted\|deferred\|failed> [-p <project>]` | sets the status and stamps `changed_status_at`; any transition is legal (resurrecting a `deleted` task included); unknown state → usage error. |
+| `labyrinth state <task> <filed\|started\|implemented\|merged\|indexed\|deleted\|deferred\|failed\|undefined> [-p <project>]` | sets the status and stamps `changed_status_at`; any transition is legal (resurrecting a `deleted` task included); unknown state → usage error. |
 | `labyrinth attach <task> <branch-ref> [-p <project>]` | binds any branch name: sets the task's `branch` (ref must exist in the project's registered repo); not a status change, never stamps. |
 | `labyrinth defer <task> [-p <project>]` | status transition to `deferred`, stamping `changed_status_at`. |
 | `labyrinth delete <task> [-p <project>]` | status transition to `deleted`, stamping `changed_status_at`; never removes the task. |

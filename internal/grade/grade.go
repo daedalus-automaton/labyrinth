@@ -228,7 +228,7 @@ func GradeTasks(ctx context.Context, st *store.Store, project string, taskRefs [
 
 	var tasks []*store.Task
 	if len(taskRefs) == 0 {
-		tasks, err = st.ListTasks(project, "", "")
+		tasks, err = st.ListTasks(project, "")
 		if err != nil {
 			return nil, err
 		}

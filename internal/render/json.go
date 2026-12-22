@@ -19,7 +19,7 @@ type JSONTask struct {
 	Branch          string `json:"branch"`
 	DateFiled       int64  `json:"date_filed"`
 	ChangedStatusAt int64  `json:"changed_status_at"`
-	GroupPath       string `json:"group_path"`
+	Effort          string `json:"effort"`
 }
 
 func ToJSONList(tasks []*store.Task) ([]byte, error) {
@@ -37,7 +37,7 @@ func ToJSONList(tasks []*store.Task) ([]byte, error) {
 			Branch:          t.Branch,
 			DateFiled:       t.DateFiled,
 			ChangedStatusAt: t.ChangedStatusAt,
-			GroupPath:       t.GroupPath,
+			Effort:          t.EffectiveEffort(),
 		})
 	}
 	return json.MarshalIndent(jtasks, "", "  ")
@@ -76,7 +76,7 @@ func ToJSONShow(task *store.Task) ([]byte, error) {
 		Branch:          task.Branch,
 		DateFiled:       task.DateFiled,
 		ChangedStatusAt: task.ChangedStatusAt,
-		GroupPath:       task.GroupPath,
+		Effort:          task.EffectiveEffort(),
 	}, "", "  ")
 }
 

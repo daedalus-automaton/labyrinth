@@ -35,7 +35,22 @@ type Task struct {
 	Branch          string
 	DateFiled       int64
 	ChangedStatusAt int64
-	GroupPath       string
+	Effort          string
+}
+
+// EffortDefault is what an unset effort (stored empty) reads as.
+const EffortDefault = "low"
+
+// EffortLevels are the built-in effort levels; custom values are stored verbatim.
+var EffortLevels = []string{"low", "medium", "high"}
+
+// EffectiveEffort resolves the stored effort: empty means unset and reads as
+// low, so every read surface reports an effective value without fallback logic.
+func (t *Task) EffectiveEffort() string {
+	if t.Effort == "" {
+		return EffortDefault
+	}
+	return t.Effort
 }
 
 func OpenStore(dbPath string) (*Store, int64, error) {
@@ -85,11 +100,14 @@ func (s *Store) initSchema() error {
 			branch            TEXT,
 			date_filed        INTEGER NOT NULL,
 			changed_status_at INTEGER NOT NULL,
-			group_path        TEXT NOT NULL DEFAULT ''
+			effort            TEXT NOT NULL DEFAULT ''
 		);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_project_slug ON tasks(project, slug);
 	`)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.migrateSchema()
 }
 
 func (s *Store) Close() error {
@@ -162,7 +180,7 @@ func slugify(title string) string {
 	return s
 }
 
-func (s *Store) CreateTask(project, title, brief, fullDesc, groupPath string) (*Task, error) {
+func (s *Store) CreateTask(project, title, brief, fullDesc, effort string) (*Task, error) {
 	slug := slugify(title)
 	now := time.Now().Unix()
 	uuid := generateUUID()
@@ -181,9 +199,9 @@ func (s *Store) CreateTask(project, title, brief, fullDesc, groupPath string) (*
 		return nil, err
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO tasks (uuid, project, slug, title, brief, full_desc, status, date_filed, changed_status_at, group_path)
+		`INSERT INTO tasks (uuid, project, slug, title, brief, full_desc, status, date_filed, changed_status_at, effort)
 		 VALUES (?, ?, ?, ?, ?, ?, 'filed', ?, ?, ?)`,
-		uuid, project, slug, title, brief, fullDesc, now, now, groupPath,
+		uuid, project, slug, title, brief, fullDesc, now, now, effort,
 	)
 	if err != nil {
 		return nil, err
@@ -194,11 +212,11 @@ func (s *Store) CreateTask(project, title, brief, fullDesc, groupPath string) (*
 
 func (s *Store) GetTaskByID(id int64) (*Task, error) {
 	row := s.db.QueryRow(
-		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, group_path
+		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, effort
 		 FROM tasks WHERE id = ?`, id,
 	)
 	var t Task
-	if err := row.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.GroupPath); err != nil {
+	if err := row.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("task not found")
 		}
@@ -224,7 +242,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	}
 	var tasks []*Task
 	rows, err := s.db.Query(
-		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, group_path
+		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, effort
 		 FROM tasks WHERE project = ? AND slug = ?`,
 		project, ref,
 	)
@@ -234,7 +252,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var t Task
-		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.GroupPath); err != nil {
+		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, &t)
@@ -251,7 +269,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	}
 	likeRef := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(ref) + "%"
 	rows, err = s.db.Query(
-		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, group_path
+		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, effort
 		 FROM tasks WHERE project = ? AND slug LIKE ? ESCAPE '\' ORDER BY slug`,
 		project, likeRef,
 	)
@@ -261,7 +279,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var t Task
-		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.GroupPath); err != nil {
+		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, &t)
@@ -322,16 +340,12 @@ func generateUUID() string {
 	)
 }
 
-func (s *Store) ListTasks(project, stateFilter, groupFilter string) ([]*Task, error) {
-	query := `SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, group_path FROM tasks WHERE project = ?`
+func (s *Store) ListTasks(project, stateFilter string) ([]*Task, error) {
+	query := `SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, effort FROM tasks WHERE project = ?`
 	args := []any{project}
 	if stateFilter != "" {
 		query += ` AND status = ?`
 		args = append(args, stateFilter)
-	}
-	if groupFilter != "" {
-		query += ` AND group_path = ?`
-		args = append(args, groupFilter)
 	}
 	query += ` ORDER BY changed_status_at ASC, id ASC`
 	rows, err := s.db.Query(query, args...)
@@ -342,7 +356,7 @@ func (s *Store) ListTasks(project, stateFilter, groupFilter string) ([]*Task, er
 	var tasks []*Task
 	for rows.Next() {
 		var t Task
-		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.GroupPath); err != nil {
+		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, &t)
@@ -350,7 +364,7 @@ func (s *Store) ListTasks(project, stateFilter, groupFilter string) ([]*Task, er
 	return tasks, nil
 }
 
-func (s *Store) UpdateTaskFields(id int64, title, brief, groupPath *string) error {
+func (s *Store) UpdateTaskFields(id int64, title, brief, effort *string) error {
 	t, err := s.GetTaskByID(id)
 	if err != nil {
 		return err
@@ -379,12 +393,12 @@ func (s *Store) UpdateTaskFields(id int64, title, brief, groupPath *string) erro
 	if brief != nil {
 		t.Brief = *brief
 	}
-	if groupPath != nil {
-		t.GroupPath = *groupPath
+	if effort != nil {
+		t.Effort = *effort
 	}
 	_, err = s.db.Exec(
-		`UPDATE tasks SET slug = ?, title = ?, brief = ?, group_path = ? WHERE id = ?`,
-		t.Slug, t.Title, t.Brief, t.GroupPath, id,
+		`UPDATE tasks SET slug = ?, title = ?, brief = ?, effort = ? WHERE id = ?`,
+		t.Slug, t.Title, t.Brief, t.Effort, id,
 	)
 	return err
 }
@@ -438,30 +452,30 @@ func (s *Store) PruneTasks(ids []int64) (int64, error) {
 	return res.RowsAffected()
 }
 
-func (s *Store) GetDistinctGroupPaths(project string) ([]string, error) {
+func (s *Store) GetDistinctEfforts(project string) ([]string, error) {
 	rows, err := s.db.Query(
-		`SELECT DISTINCT group_path FROM tasks WHERE project = ? AND group_path != '' ORDER BY group_path`,
+		`SELECT DISTINCT effort FROM tasks WHERE project = ? AND effort != '' ORDER BY effort`,
 		project,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var groups []string
+	var efforts []string
 	for rows.Next() {
-		var g string
-		if err := rows.Scan(&g); err != nil {
+		var e string
+		if err := rows.Scan(&e); err != nil {
 			return nil, err
 		}
-		groups = append(groups, g)
+		efforts = append(efforts, e)
 	}
-	return groups, nil
+	return efforts, nil
 }
 
 func (s *Store) GetProjectTaskCounts(project string) (open, closed int, err error) {
 	row := s.db.QueryRow(
 		`SELECT 
-			SUM(CASE WHEN status IN ('filed', 'started', 'implemented', 'deferred', 'failed') THEN 1 ELSE 0 END),
+			SUM(CASE WHEN status IN ('filed', 'started', 'implemented', 'deferred', 'failed', 'undefined') THEN 1 ELSE 0 END),
 			SUM(CASE WHEN status IN ('merged', 'indexed', 'deleted') THEN 1 ELSE 0 END)
 		 FROM tasks WHERE project = ?`, project,
 	)

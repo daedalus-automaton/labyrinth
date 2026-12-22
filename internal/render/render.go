@@ -149,7 +149,7 @@ func RenderListTable(tasks []*store.Task, out io.Writer, isTTY bool) {
 	cols := []TableColumn{
 		{Header: "ID", Flex: false},
 		{Header: "STATUS", Flex: false},
-		{Header: "GROUP", Flex: true},
+		{Header: "EFFORT", Flex: true},
 		{Header: "SLUG", Flex: true},
 		{Header: "CHANGED", Flex: false},
 	}
@@ -159,7 +159,7 @@ func RenderListTable(tasks []*store.Task, out io.Writer, isTTY bool) {
 	for i, t := range tasks {
 		cols[0].Values[i] = fmt.Sprintf("%d", t.ID)
 		cols[1].Values[i] = t.Status
-		cols[2].Values[i] = singleLine(t.GroupPath)
+		cols[2].Values[i] = singleLine(t.EffectiveEffort())
 		cols[3].Values[i] = t.Slug
 		cols[4].Values[i] = FormatTime(t.ChangedStatusAt)
 	}
@@ -200,7 +200,7 @@ func RenderShow(task *store.Task, out io.Writer) {
 		{"branch", task.Branch},
 		{"date_filed", FormatTime(task.DateFiled)},
 		{"changed_status_at", FormatTime(task.ChangedStatusAt)},
-		{"group_path", task.GroupPath},
+		{"effort", task.EffectiveEffort()},
 	}
 	maxKey := 0
 	for _, f := range fields {

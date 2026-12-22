@@ -24,8 +24,8 @@ func TestFormatTime(t *testing.T) {
 
 func TestRenderListTable(t *testing.T) {
 	tasks := []*store.Task{
-		{ID: 1, Status: "filed", GroupPath: "group/a", Slug: "task-one", ChangedStatusAt: time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local).Unix()},
-		{ID: 2, Status: "implemented", GroupPath: "", Slug: "task-two", ChangedStatusAt: time.Date(2026, 1, 2, 11, 0, 0, 0, time.Local).Unix()},
+		{ID: 1, Status: "filed", Effort: "high", Slug: "task-one", ChangedStatusAt: time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local).Unix()},
+		{ID: 2, Status: "implemented", Effort: "", Slug: "task-two", ChangedStatusAt: time.Date(2026, 1, 2, 11, 0, 0, 0, time.Local).Unix()},
 	}
 
 	var buf bytes.Buffer
@@ -37,22 +37,25 @@ func TestRenderListTable(t *testing.T) {
 		t.Errorf("expected 3 lines (header + 2 rows), got %d: %s", len(lines), output)
 	}
 
-	if !strings.Contains(lines[0], "ID") || !strings.Contains(lines[0], "STATUS") || !strings.Contains(lines[0], "GROUP") || !strings.Contains(lines[0], "SLUG") || !strings.Contains(lines[0], "CHANGED") {
+	if !strings.Contains(lines[0], "ID") || !strings.Contains(lines[0], "STATUS") || !strings.Contains(lines[0], "EFFORT") || !strings.Contains(lines[0], "SLUG") || !strings.Contains(lines[0], "CHANGED") {
 		t.Errorf("header missing columns: %s", lines[0])
 	}
 
-	if !strings.Contains(lines[1], "1") || !strings.Contains(lines[1], "filed") || !strings.Contains(lines[1], "task-one") {
+	if !strings.Contains(lines[1], "1") || !strings.Contains(lines[1], "filed") || !strings.Contains(lines[1], "task-one") || !strings.Contains(lines[1], "high") {
 		t.Errorf("row 1 missing data: %s", lines[1])
 	}
 	if !strings.Contains(lines[2], "2") || !strings.Contains(lines[2], "implemented") || !strings.Contains(lines[2], "task-two") {
 		t.Errorf("row 2 missing data: %s", lines[2])
 	}
+	if !strings.Contains(lines[2], "low") {
+		t.Errorf("unset effort should render as low: %s", lines[2])
+	}
 }
 
 func TestRenderListTableNonTerminalWriterUncapped(t *testing.T) {
-	longGroup := strings.Repeat("very-long-group-path/", 5)
+	longEffort := strings.Repeat("very-long-effort-value/", 5)
 	tasks := []*store.Task{
-		{ID: 1, Status: "filed", GroupPath: longGroup, Slug: "task-one", ChangedStatusAt: time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local).Unix()},
+		{ID: 1, Status: "filed", Effort: longEffort, Slug: "task-one", ChangedStatusAt: time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local).Unix()},
 	}
 
 	var buf bytes.Buffer
@@ -62,8 +65,8 @@ func TestRenderListTableNonTerminalWriterUncapped(t *testing.T) {
 	if strings.Contains(output, "…") {
 		t.Errorf("non-terminal writer should not be width-capped even with isTTY: %s", output)
 	}
-	if !strings.Contains(output, longGroup) {
-		t.Errorf("long group path should be intact on a non-terminal writer: %s", output)
+	if !strings.Contains(output, longEffort) {
+		t.Errorf("long custom effort should be intact on a non-terminal writer: %s", output)
 	}
 }
 
@@ -111,7 +114,7 @@ func TestRenderShow(t *testing.T) {
 		Branch:          "feature/test",
 		DateFiled:       time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local).Unix(),
 		ChangedStatusAt: time.Date(2026, 1, 2, 11, 0, 0, 0, time.Local).Unix(),
-		GroupPath:       "group/path",
+		Effort:          "high",
 	}
 
 	var buf bytes.Buffer
@@ -130,7 +133,7 @@ func TestRenderShow(t *testing.T) {
 		"branch           :",
 		"date_filed       :",
 		"changed_status_at:",
-		"group_path       :",
+		"effort           :",
 	}
 	for _, field := range expectedFields {
 		if !strings.Contains(output, field) {
@@ -205,7 +208,7 @@ func TestRenderGrade(t *testing.T) {
 
 func TestToJSONList(t *testing.T) {
 	tasks := []*store.Task{
-		{ID: 1, UUID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", Project: "testproj", Slug: "task-one", Title: "Task One", Brief: "Brief", FullDesc: "Desc", Status: "filed", Branch: "", DateFiled: 1000, ChangedStatusAt: 2000, GroupPath: "group/a"},
+		{ID: 1, UUID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", Project: "testproj", Slug: "task-one", Title: "Task One", Brief: "Brief", FullDesc: "Desc", Status: "filed", Branch: "", DateFiled: 1000, ChangedStatusAt: 2000, Effort: "high"},
 	}
 
 	data, err := render.ToJSONList(tasks)
@@ -229,6 +232,12 @@ func TestToJSONList(t *testing.T) {
 	}
 	if result[0]["status"] != "filed" {
 		t.Errorf("status: got %v, want filed", result[0]["status"])
+	}
+	if result[0]["effort"] != "high" {
+		t.Errorf("effort: got %v, want high", result[0]["effort"])
+	}
+	if _, ok := result[0]["group_path"]; ok {
+		t.Errorf("group_path should not appear in json output: %v", result[0])
 	}
 }
 
@@ -277,7 +286,7 @@ func TestToJSONShow(t *testing.T) {
 		Branch:          "",
 		DateFiled:       1000,
 		ChangedStatusAt: 2000,
-		GroupPath:       "group/a",
+		Effort:          "",
 	}
 
 	data, err := render.ToJSONShow(task)
@@ -298,6 +307,12 @@ func TestToJSONShow(t *testing.T) {
 	}
 	if result["slug"] != "task-one" {
 		t.Errorf("slug: got %v, want task-one", result["slug"])
+	}
+	if result["effort"] != "low" {
+		t.Errorf("unset effort should be reported as low: got %v", result["effort"])
+	}
+	if _, ok := result["group_path"]; ok {
+		t.Errorf("group_path should not appear in json output: %v", result)
 	}
 }
 
