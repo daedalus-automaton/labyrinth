@@ -86,16 +86,14 @@ func RunComplete(ctx context.Context, st *store.Store, shell string, args []stri
 	case "init", "projects", "completions", "version", "help":
 		printFlags(subcmd)
 	case "new":
-		if lastArg == "-g" || lastArg == "--group" {
-			printGroupPaths(st, getProjectFromArgs(subcmdArgs))
+		if lastArg == "-e" || lastArg == "--effort" {
+			printEfforts(st, getProjectFromArgs(subcmdArgs))
 		} else {
 			printFlags(subcmd)
 		}
 	case "list":
 		if lastArg == "-s" || lastArg == "--state" {
 			printStates()
-		} else if lastArg == "-g" || lastArg == "--group" {
-			printGroupPaths(st, getProjectFromArgs(subcmdArgs))
 		} else {
 			printFlags(subcmd)
 		}
@@ -108,11 +106,11 @@ func RunComplete(ctx context.Context, st *store.Store, shell string, args []stri
 			printFlags(subcmd)
 		}
 	case "set":
-		if lastArg == "--group" {
-			printGroupPaths(st, getProjectFromArgs(subcmdArgs))
+		if lastArg == "-e" || lastArg == "--effort" {
+			printEfforts(st, getProjectFromArgs(subcmdArgs))
 		} else if strings.HasPrefix(lastArg, "-") {
 			printFlags(subcmd)
-		} else if positionalCount(subcmdArgs, []string{"-p", "--project", "--title", "--brief", "--group"}) == 0 {
+		} else if positionalCount(subcmdArgs, []string{"-p", "--project", "--title", "--brief", "-e", "--effort"}) == 0 {
 			printTaskRefs(st, getProjectFromArgs(subcmdArgs))
 		} else {
 			printFlags(subcmd)
@@ -200,11 +198,11 @@ func printSubcommands() {
 func printFlags(subcmd string) {
 	flags := map[string][]string{
 		"init":        {},
-		"new":         {"--brief", "--desc", "-p", "--project", "--group", "-g"},
-		"list":        {"-s", "--state", "-p", "--project", "-g", "--group", "--json"},
+		"new":         {"--brief", "--desc", "-p", "--project", "--effort", "-e"},
+		"list":        {"-s", "--state", "-p", "--project", "--json"},
 		"projects":    {"--json"},
 		"show":        {"--json", "-p", "--project"},
-		"set":         {"--title", "--brief", "--group", "-p", "--project"},
+		"set":         {"--title", "--brief", "--effort", "-e", "-p", "--project"},
 		"edit":        {"-p", "--project"},
 		"state":       {"-p", "--project"},
 		"attach":      {"-p", "--project"},
@@ -265,17 +263,25 @@ func printProjectNames(st *store.Store) {
 	}
 }
 
-func printGroupPaths(st *store.Store, project string) {
+func printEfforts(st *store.Store, project string) {
 	project = resolveProjectForCompletion(st, project)
 	if project == "" {
 		return
 	}
-	groups, err := st.GetDistinctGroupPaths(project)
+	builtin := make(map[string]bool, len(store.EffortLevels))
+	for _, l := range store.EffortLevels {
+		fmt.Println(l)
+		builtin[l] = true
+	}
+	efforts, err := st.GetDistinctEfforts(project)
 	if err != nil {
 		return
 	}
-	for _, g := range groups {
-		fmt.Println(g)
+	for _, e := range efforts {
+		if builtin[e] {
+			continue
+		}
+		fmt.Println(e)
 	}
 }
 
@@ -284,7 +290,7 @@ func printTaskRefs(st *store.Store, project string) {
 	if project == "" {
 		return
 	}
-	tasks, err := st.ListTasks(project, "", "")
+	tasks, err := st.ListTasks(project, "")
 	if err != nil {
 		return
 	}

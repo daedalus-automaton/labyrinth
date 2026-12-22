@@ -167,19 +167,19 @@ func Run(opts RunOptions) int {
 	case "init":
 		return cmdInit(ctx, st, stdout, stderr)
 	case "new":
-		var brief, desc, project, group string
+		var brief, desc, project, effort string
 		subArgs, err := parseArgs(args[1:], []flagDef{
 			{name: "brief", short: "", value: &brief, usage: "brief description"},
 			{name: "desc", short: "", value: &desc, usage: "full description"},
 			{name: "project", short: "p", value: &project, usage: "project name"},
-			{name: "group", short: "g", value: &group, usage: "group path"},
+			{name: "effort", short: "e", value: &effort, usage: "effort level (low|medium|high or custom)"},
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 			return 1
 		}
 		if len(subArgs) < 1 {
-			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--group <path>]")
+			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--effort <level>]")
 			return 1
 		}
 		if brief == "" {
@@ -190,21 +190,20 @@ func Run(opts RunOptions) int {
 			fmt.Fprintln(stderr, "labyrinth: --desc is required")
 			return 1
 		}
-		return cmdNew(ctx, st, subArgs[0], brief, desc, group, project, stdout, stderr)
+		return cmdNew(ctx, st, subArgs[0], brief, desc, effort, project, stdout, stderr)
 	case "list":
-		var project, state, group string
+		var project, state string
 		var jsonOut bool
 		_, err := parseArgs(args[1:], []flagDef{
 			{name: "project", short: "p", value: &project, usage: "project name"},
 			{name: "state", short: "s", value: &state, usage: "state filter"},
-			{name: "group", short: "g", value: &group, usage: "group filter"},
 			{name: "json", short: "", value: &jsonOut, usage: "JSON output", isBool: true},
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 			return 1
 		}
-		return cmdList(ctx, st, project, state, group, jsonOut, stdout, stderr)
+		return cmdList(ctx, st, project, state, jsonOut, stdout, stderr)
 	case "projects":
 		var jsonOut bool
 		_, err := parseArgs(args[1:], []flagDef{
@@ -232,22 +231,22 @@ func Run(opts RunOptions) int {
 		}
 		return cmdShow(ctx, st, subArgs[0], project, jsonOut, stdout, stderr)
 	case "set":
-		var project, title, brief, group string
+		var project, title, brief, effort string
 		subArgs, err := parseArgs(args[1:], []flagDef{
 			{name: "project", short: "p", value: &project, usage: "project name"},
 			{name: "title", short: "", value: &title, usage: "title"},
 			{name: "brief", short: "", value: &brief, usage: "brief description"},
-			{name: "group", short: "", value: &group, usage: "group path"},
+			{name: "effort", short: "e", value: &effort, usage: "effort level ('-' resets to low)"},
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 			return 1
 		}
 		if len(subArgs) < 1 {
-			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth set <task> [--title <t>] [--brief <b>] [--group <path>] [-p <project>]")
+			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth set <task> [--title <t>] [--brief <b>] [--effort <level>] [-p <project>]")
 			return 1
 		}
-		return cmdSet(ctx, st, subArgs[0], title, brief, group, project, stderr)
+		return cmdSet(ctx, st, subArgs[0], title, brief, effort, project, stderr)
 	case "edit":
 		var project string
 		subArgs, err := parseArgs(args[1:], []flagDef{

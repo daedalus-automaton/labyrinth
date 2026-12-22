@@ -28,9 +28,9 @@ func newTestStoreWithTasks(t *testing.T) (*lstore.Store, string) {
 	store.RegisterProject("proj-a", "/path/a")
 	store.RegisterProject("proj-b", "/path/b")
 
-	store.CreateTask("proj-a", "Task Alpha", "Brief", "Desc", "group/one")
-	store.CreateTask("proj-a", "Task Beta", "Brief", "Desc", "group/two")
-	store.CreateTask("proj-b", "Task Gamma", "Brief", "Desc", "group/one")
+	store.CreateTask("proj-a", "Task Alpha", "Brief", "Desc", "high")
+	store.CreateTask("proj-a", "Task Beta", "Brief", "Desc", "sprint-critical")
+	store.CreateTask("proj-b", "Task Gamma", "Brief", "Desc", "high")
 
 	return store, dbPath
 }
@@ -89,7 +89,7 @@ func TestRunCompleteSubcommandFlags(t *testing.T) {
 		t.Fatalf("RunComplete: %v", err)
 	}
 
-	expectedFlags := []string{"--brief", "--desc", "-p", "--project", "--group", "-g"}
+	expectedFlags := []string{"--brief", "--desc", "-p", "--project", "--effort", "-e"}
 	for _, flag := range expectedFlags {
 		if !strings.Contains(output, flag) {
 			t.Errorf("missing flag %q in output for 'new'", flag)
@@ -235,7 +235,9 @@ func TestRunCompleteListStateFlag(t *testing.T) {
 	}
 }
 
-func TestRunCompleteListGroupFlag(t *testing.T) {
+// list carries no effort filter or flag (strict CRU): a -e value position on
+// list must not offer effort candidates, only the plain list flags.
+func TestRunCompleteListNoEffortCompletion(t *testing.T) {
 	ctx := context.Background()
 	store, _ := newTestStoreWithTasks(t)
 	defer store.Close()
@@ -243,7 +245,7 @@ func TestRunCompleteListGroupFlag(t *testing.T) {
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := complete.RunComplete(ctx, store, "bash", []string{"list", "-p", "proj-a", "-g"})
+	err := complete.RunComplete(ctx, store, "bash", []string{"list", "-p", "proj-a", "-e"})
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -254,11 +256,19 @@ func TestRunCompleteListGroupFlag(t *testing.T) {
 		t.Fatalf("RunComplete: %v", err)
 	}
 
-	if !strings.Contains(output, "group/one") {
-		t.Errorf("missing group/one in output: %s", output)
+	for _, candidate := range []string{"low", "medium", "high", "sprint-critical"} {
+		if strings.Contains(output, candidate) {
+			t.Errorf("list has no effort flag; should not offer %q: %s", candidate, output)
+		}
 	}
-	if !strings.Contains(output, "group/two") {
-		t.Errorf("missing group/two in output: %s", output)
+	lines := completionLines(output)
+	for _, flag := range []string{"-s", "--state", "-p", "--project", "--json"} {
+		if !lines[flag] {
+			t.Errorf("list -e should fall back to list flags, missing %q: %s", flag, output)
+		}
+	}
+	if lines["-e"] || lines["--effort"] {
+		t.Errorf("list should not offer an effort flag: %s", output)
 	}
 }
 
@@ -398,62 +408,61 @@ func TestRunCompleteGradeTaskRefs(t *testing.T) {
 	}
 }
 
-func TestRunCompleteSetGroupFlag(t *testing.T) {
-	ctx := context.Background()
-	store, _ := newTestStoreWithTasks(t)
-	defer store.Close()
+// effortCandidates are what a --effort/-e value position offers: the three
+// built-in levels plus every distinct non-builtin effort stored in the project.
+var effortCandidates = []string{"low", "medium", "high", "sprint-critical"}
 
+func captureComplete(t *testing.T, store *lstore.Store, args []string) string {
+	t.Helper()
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := complete.RunComplete(ctx, store, "bash", []string{"set", "-p", "proj-a", "--group"})
+	err := complete.RunComplete(context.Background(), store, "bash", args)
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
 	_, _ = io.Copy(&buf, r)
-	output := buf.String()
-
 	if err != nil {
-		t.Fatalf("RunComplete: %v", err)
+		t.Fatalf("RunComplete %v: %v", args, err)
 	}
+	return buf.String()
+}
 
-	if !strings.Contains(output, "group/one") {
-		t.Errorf("missing group/one in output: %s", output)
+func assertEffortCandidates(t *testing.T, output string) {
+	t.Helper()
+	got := completionLines(output)
+	if len(got) != len(effortCandidates) {
+		t.Errorf("expected exactly %v, got %v (output: %q)", effortCandidates, got, output)
 	}
-	if !strings.Contains(output, "group/two") {
-		t.Errorf("missing group/two in output: %s", output)
+	for _, cand := range effortCandidates {
+		if !got[cand] {
+			t.Errorf("missing effort candidate %q in output: %s", cand, output)
+		}
+	}
+	for _, other := range []string{"proj-a", "task-alpha", "--title", "-p"} {
+		if got[other] {
+			t.Errorf("effort candidates should not include %q: %s", other, output)
+		}
 	}
 }
 
-func TestRunCompleteSetNoGroupShort(t *testing.T) {
-	ctx := context.Background()
+func TestRunCompleteSetEffortCandidates(t *testing.T) {
 	store, _ := newTestStoreWithTasks(t)
 	defer store.Close()
 
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-	err := complete.RunComplete(ctx, store, "bash", []string{"set", "-p", "proj-a", "-g"})
-	w.Close()
-	os.Stdout = oldStdout
-	var buf bytes.Buffer
-	_, _ = io.Copy(&buf, r)
-	output := buf.String()
+	for _, lastArg := range []string{"--effort", "-e"} {
+		output := captureComplete(t, store, []string{"set", "-p", "proj-a", lastArg})
+		assertEffortCandidates(t, output)
+	}
+}
 
-	if err != nil {
-		t.Fatalf("RunComplete: %v", err)
-	}
+func TestRunCompleteNewEffortCandidates(t *testing.T) {
+	store, _ := newTestStoreWithTasks(t)
+	defer store.Close()
 
-	if !strings.Contains(output, "--title") {
-		t.Errorf("set -g should fall back to set flags: %s", output)
-	}
-	if strings.Contains(output, "group/one") {
-		t.Errorf("set has no -g; should not offer group paths: %s", output)
-	}
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
-		if line == "-g" {
-			t.Errorf("set flag list should not contain -g: %s", output)
-		}
+	for _, lastArg := range []string{"--effort", "-e"} {
+		output := captureComplete(t, store, []string{"new", "-p", "proj-a", lastArg})
+		assertEffortCandidates(t, output)
 	}
 }
 
@@ -533,33 +542,6 @@ func TestRunCompleteNewProjectFlag(t *testing.T) {
 	}
 	if !strings.Contains(output, "proj-b") {
 		t.Errorf("missing proj-b in output: %s", output)
-	}
-}
-
-func TestRunCompleteNewGroupFlag(t *testing.T) {
-	ctx := context.Background()
-	store, _ := newTestStoreWithTasks(t)
-	defer store.Close()
-
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-	err := complete.RunComplete(ctx, store, "bash", []string{"new", "-p", "proj-a", "--group"})
-	w.Close()
-	os.Stdout = oldStdout
-	var buf bytes.Buffer
-	_, _ = io.Copy(&buf, r)
-	output := buf.String()
-
-	if err != nil {
-		t.Fatalf("RunComplete: %v", err)
-	}
-
-	if !strings.Contains(output, "group/one") {
-		t.Errorf("missing group/one in output: %s", output)
-	}
-	if !strings.Contains(output, "group/two") {
-		t.Errorf("missing group/two in output: %s", output)
 	}
 }
 

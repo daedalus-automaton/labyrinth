@@ -389,7 +389,7 @@ func TestCLINew(t *testing.T) {
 	}
 	defer store.Close()
 
-	tasks, err := store.ListTasks("repo", "", "")
+	tasks, err := store.ListTasks("repo", "")
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
@@ -469,12 +469,20 @@ func TestCLINewDuplicateSlug(t *testing.T) {
 	}
 }
 
-func TestCLINewWithGroup(t *testing.T) {
+func TestCLINewWithEffort(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 
-	_, stderr, code := runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc", "--group", "my/group")
+	_, stderr, code := runCLI(t, dbPath, "new", "High Task", "--brief", "Brief", "--desc", "Desc", "--effort", "high")
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	_, stderr, code = runCLI(t, dbPath, "new", "Short Task", "--brief", "Brief", "--desc", "Desc", "-e", "medium")
+	if code != 0 {
+		t.Errorf("exit code (-e): got %d, want 0, stderr: %s", code, stderr)
+	}
+	_, stderr, code = runCLI(t, dbPath, "new", "Default Task", "--brief", "Brief", "--desc", "Desc")
+	if code != 0 {
+		t.Errorf("exit code (default): got %d, want 0, stderr: %s", code, stderr)
 	}
 
 	store, _, err := lstore.OpenStore(dbPath)
@@ -483,12 +491,57 @@ func TestCLINewWithGroup(t *testing.T) {
 	}
 	defer store.Close()
 
-	tasks, err := store.ListTasks("repo", "", "")
+	tasks, err := store.ListTasks("repo", "")
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
-	if tasks[0].GroupPath != "my/group" {
-		t.Errorf("group_path: %q", tasks[0].GroupPath)
+	efforts := make(map[string]string, len(tasks))
+	for _, task := range tasks {
+		efforts[task.Slug] = task.Effort
+	}
+	if got := efforts["high-task"]; got != "high" {
+		t.Errorf("--effort high: got %q, want %q", got, "high")
+	}
+	if got := efforts["short-task"]; got != "medium" {
+		t.Errorf("-e medium: got %q, want %q", got, "medium")
+	}
+	if got := efforts["default-task"]; got != "" {
+		t.Errorf("task created without --effort should store unset, got %q", got)
+	}
+}
+
+func TestCLIListEffortColumn(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Alpha Task", "--brief", "B1", "--desc", "D1", "--effort", "high")
+	runCLI(t, dbPath, "new", "Beta Task", "--brief", "B2", "--desc", "D2")
+
+	stdout, stderr, code := runCLI(t, dbPath, "list")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "EFFORT") {
+		t.Errorf("missing EFFORT column header: %s", stdout)
+	}
+
+	rowFor := func(slug string) string {
+		for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+			if strings.Contains(line, slug) {
+				return line
+			}
+		}
+		return ""
+	}
+	alpha := rowFor("alpha-task")
+	beta := rowFor("beta-task")
+	if alpha == "" || beta == "" {
+		t.Fatalf("missing list rows: %s", stdout)
+	}
+	if !strings.Contains(alpha, "high") {
+		t.Errorf("alpha-task should show high effort: %s", alpha)
+	}
+	if !strings.Contains(beta, "low") {
+		t.Errorf("unset effort should display as low: %s", beta)
 	}
 }
 
@@ -584,7 +637,7 @@ func TestCLINewProjectFlag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, err := store.ListTasks("repo2", "", "")
+	tasks, err := store.ListTasks("repo2", "")
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
@@ -628,7 +681,7 @@ func TestCLIListStateFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	var taskOneID int64
 	for _, tsk := range tasks {
 		if tsk.Slug == "task-one" {
@@ -661,7 +714,7 @@ func TestCLIListStateFilterStarted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	var taskOneID int64
 	for _, tsk := range tasks {
 		if tsk.Slug == "task-one" {
@@ -694,7 +747,7 @@ func TestCLIListStateFilterFailed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	var taskOneID int64
 	for _, tsk := range tasks {
 		if tsk.Slug == "task-one" {
@@ -717,24 +770,6 @@ func TestCLIListStateFilterFailed(t *testing.T) {
 	}
 }
 
-func TestCLIListGroupFilter(t *testing.T) {
-	_, dbPath, _, _, _ := newTestCLI(t)
-
-	runCLI(t, dbPath, "new", "Task One", "--brief", "B1", "--desc", "D1", "--group", "group/a")
-	runCLI(t, dbPath, "new", "Task Two", "--brief", "B2", "--desc", "D2", "--group", "group/b")
-
-	stdout, stderr, code := runCLI(t, dbPath, "list", "-g", "group/a")
-	if code != 0 {
-		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
-	}
-	if !strings.Contains(stdout, "task-one") {
-		t.Errorf("missing task-one: %s", stdout)
-	}
-	if strings.Contains(stdout, "task-two") {
-		t.Errorf("task-two should be filtered out: %s", stdout)
-	}
-}
-
 func TestCLIListJSON(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 
@@ -744,11 +779,17 @@ func TestCLIListJSON(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
-	expectedFields := []string{"\"id\"", "\"uuid\"", "\"project\"", "\"slug\"", "\"title\"", "\"brief\"", "\"full_desc\"", "\"status\"", "\"branch\"", "\"date_filed\"", "\"changed_status_at\"", "\"group_path\""}
+	expectedFields := []string{"\"id\"", "\"uuid\"", "\"project\"", "\"slug\"", "\"title\"", "\"brief\"", "\"full_desc\"", "\"status\"", "\"branch\"", "\"date_filed\"", "\"changed_status_at\"", "\"effort\""}
 	for _, field := range expectedFields {
 		if !strings.Contains(stdout, field) {
 			t.Errorf("missing JSON field %s: %s", field, stdout)
 		}
+	}
+	if !strings.Contains(stdout, "\"effort\": \"low\"") {
+		t.Errorf("unset effort should be reported as low in list json: %s", stdout)
+	}
+	if strings.Contains(stdout, "group_path") {
+		t.Errorf("group_path should not appear in json output: %s", stdout)
 	}
 }
 
@@ -924,7 +965,7 @@ func TestCLIProjectsJSONOpenCountIncludesUndefined(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	// Update statuses
 	store.UpdateTaskStatus(tasks[1].ID, "started")   // Task Started
 	store.UpdateTaskStatus(tasks[2].ID, "failed")    // Task Failed
@@ -955,7 +996,7 @@ func TestCLIShow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	taskSlug := tasks[0].Slug
 	store.Close()
@@ -986,7 +1027,7 @@ func TestCLIShowJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -994,7 +1035,7 @@ func TestCLIShowJSON(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
-	expectedFields := []string{"\"id\"", "\"uuid\"", "\"project\"", "\"slug\"", "\"title\"", "\"brief\"", "\"full_desc\"", "\"status\"", "\"branch\"", "\"date_filed\"", "\"changed_status_at\"", "\"group_path\""}
+	expectedFields := []string{"\"id\"", "\"uuid\"", "\"project\"", "\"slug\"", "\"title\"", "\"brief\"", "\"full_desc\"", "\"status\"", "\"branch\"", "\"date_filed\"", "\"changed_status_at\"", "\"effort\""}
 	for _, field := range expectedFields {
 		if !strings.Contains(stdout, field) {
 			t.Errorf("missing JSON field %s: %s", field, stdout)
@@ -1056,7 +1097,7 @@ func TestCLISetTitle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1089,7 +1130,7 @@ func TestCLISetBrief(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1110,20 +1151,20 @@ func TestCLISetBrief(t *testing.T) {
 	}
 }
 
-func TestCLISetGroup(t *testing.T) {
+func TestCLISetEffortCustom(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 
-	runCLI(t, dbPath, "new", "Title", "--brief", "Brief", "--desc", "Desc", "--group", "old/group")
+	runCLI(t, dbPath, "new", "Title", "--brief", "Brief", "--desc", "Desc")
 
 	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
-	_, stderr, code := runCLI(t, dbPath, "set", strconv.FormatInt(taskID, 10), "--group", "new/group")
+	_, stderr, code := runCLI(t, dbPath, "set", strconv.FormatInt(taskID, 10), "--effort", "sprint-critical")
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
@@ -1135,25 +1176,25 @@ func TestCLISetGroup(t *testing.T) {
 	task, _ := store.GetTaskByID(taskID)
 	store.Close()
 
-	if task.GroupPath != "new/group" {
-		t.Errorf("group not updated: %q", task.GroupPath)
+	if task.Effort != "sprint-critical" {
+		t.Errorf("custom effort not stored verbatim: %q", task.Effort)
 	}
 }
 
-func TestCLISetGroupClear(t *testing.T) {
+func TestCLISetEffortReset(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 
-	runCLI(t, dbPath, "new", "Title", "--brief", "Brief", "--desc", "Desc", "--group", "some/group")
+	runCLI(t, dbPath, "new", "Title", "--brief", "Brief", "--desc", "Desc", "--effort", "high")
 
 	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
-	_, stderr, code := runCLI(t, dbPath, "set", strconv.FormatInt(taskID, 10), "--group", "-")
+	_, stderr, code := runCLI(t, dbPath, "set", strconv.FormatInt(taskID, 10), "--effort", "-")
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
@@ -1165,8 +1206,22 @@ func TestCLISetGroupClear(t *testing.T) {
 	task, _ := store.GetTaskByID(taskID)
 	store.Close()
 
-	if task.GroupPath != "" {
-		t.Errorf("group not cleared: %q", task.GroupPath)
+	if task.Effort != "" {
+		t.Errorf("reset effort should store unset, got %q", task.Effort)
+	}
+	if task.EffectiveEffort() != "low" {
+		t.Errorf("reset effort should read low, got %q", task.EffectiveEffort())
+	}
+
+	stdout, stderr, code := runCLI(t, dbPath, "show", strconv.FormatInt(taskID, 10), "--json")
+	if code != 0 {
+		t.Errorf("exit code (show json): got %d, want 0, stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "\"effort\": \"low\"") {
+		t.Errorf("show json should report low after reset: %s", stdout)
+	}
+	if strings.Contains(stdout, "group_path") {
+		t.Errorf("group_path should not appear in json output: %s", stdout)
 	}
 }
 
@@ -1180,7 +1235,7 @@ func TestCLISetTitleCollision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	var taskTwoID int64
 	for _, tsk := range tasks {
 		if tsk.Slug == "task-two" {
@@ -1264,7 +1319,7 @@ func TestCLIState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1294,7 +1349,7 @@ func TestCLIStateStarted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1328,7 +1383,7 @@ func TestCLIStateFailed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1362,7 +1417,7 @@ func TestCLIStateUndefined(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1392,7 +1447,7 @@ func TestCLIStateInvalid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1418,7 +1473,7 @@ func TestCLIStateResurrectDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1505,7 +1560,7 @@ func TestCLIAttach(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1535,7 +1590,7 @@ func TestCLIAttachBranchNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1615,7 +1670,7 @@ func TestCLIDefer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1645,7 +1700,7 @@ func TestCLIDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1675,7 +1730,7 @@ func TestCLIIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1705,7 +1760,7 @@ func TestCLIPrune(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -1748,7 +1803,7 @@ func TestCLIBranches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	store.UpdateTaskBranch(tasks[0].ID, "feature/one")
 	store.Close()
 
@@ -1800,7 +1855,7 @@ func TestCLIGrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	store.UpdateTaskBranch(tasks[0].ID, "feature/graded")
 	store.UpdateTaskStatus(tasks[0].ID, "implemented")
 	store.Close()
@@ -1851,7 +1906,7 @@ func TestCLIGradeTaskRef(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	store.UpdateTaskBranch(tasks[0].ID, "feature/graded")
 	store.UpdateTaskStatus(tasks[0].ID, "implemented")
 	taskSlug := tasks[0].Slug
@@ -1920,7 +1975,7 @@ func TestCLIGradeBranchFlag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	store.UpdateTaskBranch(tasks[0].ID, "feature/explicit")
 	store.UpdateTaskStatus(tasks[0].ID, "implemented")
 	store.Close()
@@ -1970,7 +2025,7 @@ func TestCLIGradeDefaultFlag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	store.UpdateTaskBranch(tasks[0].ID, "feature/autodetect")
 	store.UpdateTaskStatus(tasks[0].ID, "implemented")
 	store.Close()
@@ -2020,7 +2075,7 @@ func TestCLIGradeJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	store.UpdateTaskBranch(tasks[0].ID, "feature/json")
 	store.UpdateTaskStatus(tasks[0].ID, "implemented")
 	store.Close()
@@ -2073,7 +2128,7 @@ func TestCLIGradeClosedStateUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	store.UpdateTaskBranch(tasks[0].ID, "feature/closed")
 	store.UpdateTaskStatus(tasks[0].ID, "indexed")
 	store.Close()
@@ -2131,7 +2186,7 @@ func TestCLIGradeMergedStateUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	store.UpdateTaskBranch(tasks[0].ID, "feature/merged")
 	store.UpdateTaskStatus(tasks[0].ID, "merged")
 	store.Close()
@@ -2189,7 +2244,7 @@ func TestCLIGradeDeletedStateUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	store.UpdateTaskBranch(tasks[0].ID, "feature/deleted")
 	store.UpdateTaskStatus(tasks[0].ID, "deleted")
 	store.Close()
@@ -2323,7 +2378,7 @@ func TestCLIEditNoEditor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -2360,7 +2415,7 @@ func TestCLIEditMultiWordEditor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.Close()
 
@@ -2528,7 +2583,7 @@ func TestCLIGradeMutualExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	store.UpdateTaskBranch(tasks[0].ID, "feature/test")
 	store.UpdateTaskStatus(tasks[0].ID, "implemented")
 	store.Close()
@@ -2691,7 +2746,7 @@ func TestCLIGradeVerifyDBState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	tasks, _ := store.ListTasks("repo", "", "")
+	tasks, _ := store.ListTasks("repo", "")
 	taskID := tasks[0].ID
 	store.UpdateTaskBranch(taskID, "feature/verify")
 	store.UpdateTaskStatus(taskID, "implemented")

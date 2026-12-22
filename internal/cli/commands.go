@@ -47,7 +47,7 @@ func cmdInit(ctx context.Context, st *store.Store, stdout, stderr io.Writer) int
 	return 0
 }
 
-func cmdNew(ctx context.Context, st *store.Store, title, brief, desc, group, project string, stdout, stderr io.Writer) int {
+func cmdNew(ctx context.Context, st *store.Store, title, brief, desc, effort, project string, stdout, stderr io.Writer) int {
 	if project == "" {
 		repoPath, err := git.RepoRoot()
 		if err != nil {
@@ -67,7 +67,7 @@ func cmdNew(ctx context.Context, st *store.Store, title, brief, desc, group, pro
 			return 1
 		}
 	}
-	task, err := st.CreateTask(project, title, brief, desc, group)
+	task, err := st.CreateTask(project, title, brief, desc, effort)
 	if err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
@@ -76,13 +76,13 @@ func cmdNew(ctx context.Context, st *store.Store, title, brief, desc, group, pro
 	return 0
 }
 
-func cmdList(ctx context.Context, st *store.Store, project, state, group string, jsonOut bool, stdout, stderr io.Writer) int {
+func cmdList(ctx context.Context, st *store.Store, project, state string, jsonOut bool, stdout, stderr io.Writer) int {
 	project, err := resolveProject(st, project)
 	if err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
 	}
-	tasks, err := st.ListTasks(project, state, group)
+	tasks, err := st.ListTasks(project, state)
 	if err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
@@ -154,7 +154,7 @@ func cmdShow(ctx context.Context, st *store.Store, ref, project string, jsonOut 
 	return 0
 }
 
-func cmdSet(ctx context.Context, st *store.Store, ref, title, brief, group, project string, stderr io.Writer) int {
+func cmdSet(ctx context.Context, st *store.Store, ref, title, brief, effort, project string, stderr io.Writer) int {
 	project, err := resolveProject(st, project)
 	if err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
@@ -165,22 +165,22 @@ func cmdSet(ctx context.Context, st *store.Store, ref, title, brief, group, proj
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
 	}
-	var t, b, g *string
+	var t, b, e *string
 	if title != "" {
 		t = &title
 	}
 	if brief != "" {
 		b = &brief
 	}
-	if group != "" {
-		if group == "-" {
+	if effort != "" {
+		if effort == "-" {
 			empty := ""
-			g = &empty
+			e = &empty
 		} else {
-			g = &group
+			e = &effort
 		}
 	}
-	if err := st.UpdateTaskFields(task.ID, t, b, g); err != nil {
+	if err := st.UpdateTaskFields(task.ID, t, b, e); err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
 	}
@@ -337,7 +337,7 @@ func cmdBranches(ctx context.Context, st *store.Store, project string, stdout, s
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
 	}
-	tasks, err := st.ListTasks(project, "", "")
+	tasks, err := st.ListTasks(project, "")
 	if err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
