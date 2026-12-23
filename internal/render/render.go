@@ -145,15 +145,19 @@ func singleLine(s string) string {
 	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(s)
 }
 
-func RenderListTable(tasks []*store.Task, out io.Writer, isTTY bool) {
+func RenderListTable(tasks []*store.Task, out io.Writer, isTTY bool, showBranch bool) {
 	cols := []TableColumn{
 		{Header: "ID", Flex: false},
 		{Header: "STATUS", Flex: false},
 		{Header: "EFFORT", Flex: true},
 		{Header: "SLUG", Flex: true},
 		{Header: "CHANGED", Flex: false},
-		{Header: "BRANCH", Flex: true},
-		{Header: "COMMIT", Flex: false},
+	}
+	if showBranch {
+		cols = append(cols,
+			TableColumn{Header: "BRANCH", Flex: true},
+			TableColumn{Header: "COMMIT", Flex: false},
+		)
 	}
 	for i := range cols {
 		cols[i].Values = make([]string, len(tasks))
@@ -164,8 +168,10 @@ func RenderListTable(tasks []*store.Task, out io.Writer, isTTY bool) {
 		cols[2].Values[i] = singleLine(t.EffectiveEffort())
 		cols[3].Values[i] = t.Slug
 		cols[4].Values[i] = FormatTime(t.ChangedStatusAt)
-		cols[5].Values[i] = orDash(t.Branch)
-		cols[6].Values[i] = orDash(shortHash(t.CommitHash))
+		if showBranch {
+			cols[5].Values[i] = orDash(t.Branch)
+			cols[6].Values[i] = orDash(shortHash(t.CommitHash))
+		}
 	}
 	RenderTable(cols, out, isTTY)
 }

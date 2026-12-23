@@ -779,11 +779,14 @@ func TestCLIListJSON(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
-	expectedFields := []string{"\"id\"", "\"uuid\"", "\"project\"", "\"slug\"", "\"title\"", "\"brief\"", "\"full_desc\"", "\"status\"", "\"branch\"", "\"commit_hash\"", "\"date_filed\"", "\"changed_status_at\"", "\"effort\""}
+	expectedFields := []string{"\"id\"", "\"uuid\"", "\"project\"", "\"slug\"", "\"title\"", "\"brief\"", "\"full_desc\"", "\"status\"", "\"branch\"", "\"date_filed\"", "\"changed_status_at\"", "\"effort\""}
 	for _, field := range expectedFields {
 		if !strings.Contains(stdout, field) {
 			t.Errorf("missing JSON field %s: %s", field, stdout)
 		}
+	}
+	if strings.Contains(stdout, "\"commit_hash\"") {
+		t.Errorf("commit_hash is gated behind -b and must not appear in default list json: %s", stdout)
 	}
 	if !strings.Contains(stdout, "\"effort\": \"low\"") {
 		t.Errorf("unset effort should be reported as low in list json: %s", stdout)
@@ -830,7 +833,8 @@ func TestCLIListCommitColumns(t *testing.T) {
 		t.Fatalf("attach exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 
-	stdout, stderr, code := runCLI(t, dbPath, "list")
+	// -b/--branches gates the BRANCH and COMMIT columns.
+	stdout, stderr, code := runCLI(t, dbPath, "list", "-b")
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
@@ -869,12 +873,262 @@ func TestCLIListCommitColumns(t *testing.T) {
 		t.Errorf("bare row branch/commit cells: got %q/%q, want -/-", strings.TrimSpace(bareCells[5]), strings.TrimSpace(bareCells[6]))
 	}
 
-	stdout, _, code = runCLI(t, dbPath, "list", "--json")
+	stdout, _, code = runCLI(t, dbPath, "list", "--json", "-b")
 	if code != 0 {
 		t.Errorf("json exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
 	if !strings.Contains(stdout, "\"commit_hash\": \""+hash+"\"") {
 		t.Errorf("list json should carry the stored commit hash: %s", stdout)
+	}
+}
+
+// The default list face keeps its pre-branch column set: BRANCH and COMMIT
+// appear only behind -b/--branches, even for tasks carrying branch and commit
+// data.
+func TestCLIListDefaultColumns(t *testing.T) {
+	_, dbPath, repoPath, _, _ := newTestCLI(t)
+
+	ctx := context.Background()
+	err := createBranchForCLI(ctx, repoPath, "feature/gated", "master")
+	if err != nil {
+		t.Fatalf("createBranch: %v", err)
+	}
+	err = checkoutBranchForCLI(ctx, repoPath, "feature/gated")
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	hash, err := createCommitForCLI(ctx, repoPath, "Work", "gated.txt", "work")
+	if err != nil {
+		t.Fatalf("createCommit: %v", err)
+	}
+	err = checkoutBranchForCLI(ctx, repoPath, "master")
+	if err != nil {
+		t.Fatalf("checkout master: %v", err)
+	}
+
+	runCLI(t, dbPath, "new", "Bound Task", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Bare Task", "--brief", "B", "--desc", "D")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "")
+	boundID := tasks[0].ID
+	store.Close()
+
+	_, stderr, code := runCLI(t, dbPath, "attach", strconv.FormatInt(boundID, 10), "feature/gated", "--commit", hash)
+	if code != 0 {
+		t.Fatalf("attach exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+
+	stdout, stderr, code := runCLI(t, dbPath, "list")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	header := strings.Split(strings.TrimSpace(stdout), "\n")[0]
+	for _, col := range []string{"ID", "STATUS", "EFFORT", "SLUG", "CHANGED"} {
+		if !strings.Contains(header, col) {
+			t.Errorf("default header missing %q: %s", col, header)
+		}
+	}
+	if strings.Contains(header, "BRANCH") || strings.Contains(header, "COMMIT") {
+		t.Errorf("default header must not carry BRANCH/COMMIT without -b: %s", header)
+	}
+	if strings.Contains(stdout, "feature/gated") || strings.Contains(stdout, hash[:7]) {
+		t.Errorf("default table must not render branch or commit values: %s", stdout)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+		if n := strings.Count(line, "│"); n != 4 {
+			t.Errorf("default row should have 5 columns, got %d separators: %s", n, line)
+		}
+	}
+}
+
+// indexed is closed bookkeeping: the default list hides it while merged and
+// implemented stay visible, -a reveals it again, an explicit -s state filter
+// wins over the hiding, and --json mirrors the table.
+func TestCLIListHidesIndexedByDefault(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Filed Task", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Done Task", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Merged Task", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Indexed Task", "--brief", "B", "--desc", "D")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "")
+	statusBySlug := map[string]string{
+		"filed-task":   "filed",
+		"done-task":    "implemented",
+		"merged-task":  "merged",
+		"indexed-task": "indexed",
+	}
+	for _, tsk := range tasks {
+		if status, ok := statusBySlug[tsk.Slug]; ok {
+			if err := store.UpdateTaskStatus(tsk.ID, status); err != nil {
+				t.Fatalf("UpdateTaskStatus(%s): %v", tsk.Slug, err)
+			}
+		}
+	}
+	store.Close()
+
+	stdout, stderr, code := runCLI(t, dbPath, "list")
+	if code != 0 {
+		t.Fatalf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	for _, slug := range []string{"filed-task", "done-task", "merged-task"} {
+		if !strings.Contains(stdout, slug) {
+			t.Errorf("default list should show %s: %s", slug, stdout)
+		}
+	}
+	if strings.Contains(stdout, "indexed-task") {
+		t.Errorf("default list should hide indexed tasks: %s", stdout)
+	}
+
+	stdout, _, code = runCLI(t, dbPath, "list", "-a")
+	if code != 0 {
+		t.Fatalf("list -a exit code: got %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "indexed-task") {
+		t.Errorf("list -a should reveal indexed tasks: %s", stdout)
+	}
+
+	stdout, _, code = runCLI(t, dbPath, "list", "-s", "indexed")
+	if code != 0 {
+		t.Fatalf("list -s indexed exit code: got %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "indexed-task") {
+		t.Errorf("-s indexed should show indexed tasks without -a: %s", stdout)
+	}
+	if strings.Contains(stdout, "filed-task") {
+		t.Errorf("-s indexed should show only indexed tasks: %s", stdout)
+	}
+
+	stdout, _, code = runCLI(t, dbPath, "list", "--json")
+	if code != 0 {
+		t.Fatalf("list --json exit code: got %d, want 0", code)
+	}
+	if strings.Contains(stdout, "indexed-task") {
+		t.Errorf("default list json should hide indexed tasks: %s", stdout)
+	}
+	if !strings.Contains(stdout, "merged-task") {
+		t.Errorf("default list json should show merged tasks: %s", stdout)
+	}
+
+	stdout, _, code = runCLI(t, dbPath, "list", "--json", "-a")
+	if code != 0 {
+		t.Fatalf("list --json -a exit code: got %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "indexed-task") {
+		t.Errorf("list --json -a should reveal indexed tasks: %s", stdout)
+	}
+
+	stdout, _, code = runCLI(t, dbPath, "list", "--json", "-s", "indexed")
+	if code != 0 {
+		t.Fatalf("list --json -s indexed exit code: got %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "indexed-task") {
+		t.Errorf("list --json -s indexed should show indexed tasks: %s", stdout)
+	}
+}
+
+// -h/--hide unions statuses into the default-hidden set: repeated occurrences
+// and comma-separated occurrences are equivalent, -a reveals everything, an
+// explicit -s filter wins, and an unknown status is a usage error naming the
+// valid states.
+func TestCLIListHideFlag(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	runCLI(t, dbPath, "new", "Filed Task", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Merged Task", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Indexed Task", "--brief", "B", "--desc", "D")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "")
+	statusBySlug := map[string]string{
+		"filed-task":   "filed",
+		"merged-task":  "merged",
+		"indexed-task": "indexed",
+	}
+	for _, tsk := range tasks {
+		if status, ok := statusBySlug[tsk.Slug]; ok {
+			if err := store.UpdateTaskStatus(tsk.ID, status); err != nil {
+				t.Fatalf("UpdateTaskStatus(%s): %v", tsk.Slug, err)
+			}
+		}
+	}
+	store.Close()
+
+	// A single -h occurrence hides that status on top of the default set.
+	stdout, stderr, code := runCLI(t, dbPath, "list", "-h", "merged")
+	if code != 0 {
+		t.Fatalf("list -h merged exit code: got %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "filed-task") {
+		t.Errorf("list -h merged should still show open rows: %s", stdout)
+	}
+	if strings.Contains(stdout, "merged-task") {
+		t.Errorf("list -h merged should hide merged rows: %s", stdout)
+	}
+	if strings.Contains(stdout, "indexed-task") {
+		t.Errorf("indexed stays hidden alongside -h merged: %s", stdout)
+	}
+
+	// Repeated occurrences union into one exclusion set.
+	stdout, _, code = runCLI(t, dbPath, "list", "-h", "filed", "-h", "merged")
+	if code != 0 {
+		t.Fatalf("list -h filed -h merged exit code: got %d, want 0", code)
+	}
+	if strings.Contains(stdout, "filed-task") || strings.Contains(stdout, "merged-task") {
+		t.Errorf("repeated -h occurrences should union into one hidden set: %s", stdout)
+	}
+
+	// The comma-separated form equals the repeats.
+	stdout, _, code = runCLI(t, dbPath, "list", "-h", "filed,merged")
+	if code != 0 {
+		t.Fatalf("list -h filed,merged exit code: got %d, want 0", code)
+	}
+	if strings.Contains(stdout, "filed-task") || strings.Contains(stdout, "merged-task") {
+		t.Errorf("comma-separated -h values should hide both: %s", stdout)
+	}
+
+	// -a reveals every status, including explicitly hidden ones.
+	stdout, _, code = runCLI(t, dbPath, "list", "-h", "indexed", "-a")
+	if code != 0 {
+		t.Fatalf("list -h indexed -a exit code: got %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "indexed-task") {
+		t.Errorf("-a should reveal indexed rows again: %s", stdout)
+	}
+
+	// An explicit -s state filter wins over -h.
+	stdout, _, code = runCLI(t, dbPath, "list", "-h", "indexed", "-s", "indexed")
+	if code != 0 {
+		t.Fatalf("list -h indexed -s indexed exit code: got %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "indexed-task") {
+		t.Errorf("-s indexed must win over -h indexed: %s", stdout)
+	}
+
+	// An unknown status is a usage error naming the valid states.
+	_, stderr, code = runCLI(t, dbPath, "list", "-h", "bogus")
+	if code != 1 {
+		t.Errorf("list -h bogus exit code: got %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "invalid state: bogus") {
+		t.Errorf("stderr should name the invalid state: %s", stderr)
+	}
+	for _, want := range []string{"filed", "started", "implemented", "merged", "indexed", "deleted", "deferred", "failed", "undefined"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr should list valid state %q: %s", want, stderr)
+		}
 	}
 }
 

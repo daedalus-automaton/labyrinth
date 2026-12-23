@@ -8,25 +8,25 @@ import (
 )
 
 type JSONTask struct {
-	ID              int64  `json:"id"`
-	UUID            string `json:"uuid"`
-	Project         string `json:"project"`
-	Slug            string `json:"slug"`
-	Title           string `json:"title"`
-	Brief           string `json:"brief"`
-	FullDesc        string `json:"full_desc"`
-	Status          string `json:"status"`
-	Branch          string `json:"branch"`
-	CommitHash      string `json:"commit_hash"`
-	DateFiled       int64  `json:"date_filed"`
-	ChangedStatusAt int64  `json:"changed_status_at"`
-	Effort          string `json:"effort"`
+	ID              int64   `json:"id"`
+	UUID            string  `json:"uuid"`
+	Project         string  `json:"project"`
+	Slug            string  `json:"slug"`
+	Title           string  `json:"title"`
+	Brief           string  `json:"brief"`
+	FullDesc        string  `json:"full_desc"`
+	Status          string  `json:"status"`
+	Branch          string  `json:"branch"`
+	CommitHash      *string `json:"commit_hash,omitempty"`
+	DateFiled       int64   `json:"date_filed"`
+	ChangedStatusAt int64   `json:"changed_status_at"`
+	Effort          string  `json:"effort"`
 }
 
-func ToJSONList(tasks []*store.Task) ([]byte, error) {
+func ToJSONList(tasks []*store.Task, showCommit bool) ([]byte, error) {
 	jtasks := make([]JSONTask, 0, len(tasks))
 	for _, t := range tasks {
-		jtasks = append(jtasks, JSONTask{
+		jt := JSONTask{
 			ID:              t.ID,
 			UUID:            t.UUID,
 			Project:         t.Project,
@@ -36,11 +36,14 @@ func ToJSONList(tasks []*store.Task) ([]byte, error) {
 			FullDesc:        t.FullDesc,
 			Status:          t.Status,
 			Branch:          t.Branch,
-			CommitHash:      t.CommitHash,
 			DateFiled:       t.DateFiled,
 			ChangedStatusAt: t.ChangedStatusAt,
 			Effort:          t.EffectiveEffort(),
-		})
+		}
+		if showCommit {
+			jt.CommitHash = &t.CommitHash
+		}
+		jtasks = append(jtasks, jt)
 	}
 	return json.MarshalIndent(jtasks, "", "  ")
 }
@@ -76,7 +79,7 @@ func ToJSONShow(task *store.Task) ([]byte, error) {
 		FullDesc:        task.FullDesc,
 		Status:          task.Status,
 		Branch:          task.Branch,
-		CommitHash:      task.CommitHash,
+		CommitHash:      &task.CommitHash,
 		DateFiled:       task.DateFiled,
 		ChangedStatusAt: task.ChangedStatusAt,
 		Effort:          task.EffectiveEffort(),

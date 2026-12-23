@@ -76,7 +76,34 @@ func cmdNew(ctx context.Context, st *store.Store, title, brief, desc, effort, pr
 	return 0
 }
 
-func cmdList(ctx context.Context, st *store.Store, project, state string, jsonOut bool, stdout, stderr io.Writer) int {
+var validStates = map[string]bool{
+	"filed": true, "started": true, "implemented": true, "merged": true,
+	"indexed": true, "deleted": true, "deferred": true, "failed": true,
+	"undefined": true,
+}
+
+func invalidStateMsg(status string) string {
+	return fmt.Sprintf("labyrinth: invalid state: %s (must be one of: filed, started, implemented, merged, indexed, deleted, deferred, failed, undefined)\n", status)
+}
+
+func cmdList(ctx context.Context, st *store.Store, project, state string, jsonOut, branches, all bool, hide []string, stdout, stderr io.Writer) int {
+	// The hidden set starts at {indexed} (closed bookkeeping); every
+	// -h/--hide occurrence — repeatable, comma-separated values accepted —
+	// is unioned in. An explicit -s state filter or -a reveals everything.
+	hidden := map[string]bool{"indexed": true}
+	for _, occurrence := range hide {
+		for _, s := range strings.Split(occurrence, ",") {
+			s = strings.TrimSpace(s)
+			if s == "" {
+				continue
+			}
+			if !validStates[s] {
+				fmt.Fprint(stderr, invalidStateMsg(s))
+				return 1
+			}
+			hidden[s] = true
+		}
+	}
 	project, err := resolveProject(st, project)
 	if err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
@@ -87,8 +114,17 @@ func cmdList(ctx context.Context, st *store.Store, project, state string, jsonOu
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
 	}
+	if state == "" && !all {
+		visible := tasks[:0]
+		for _, t := range tasks {
+			if !hidden[t.Status] {
+				visible = append(visible, t)
+			}
+		}
+		tasks = visible
+	}
 	if jsonOut {
-		data, err := render.ToJSONList(tasks)
+		data, err := render.ToJSONList(tasks, branches)
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 			return 1
@@ -96,7 +132,7 @@ func cmdList(ctx context.Context, st *store.Store, project, state string, jsonOu
 		fmt.Fprintln(stdout, string(data))
 	} else {
 		isTTY := render.IsTerminal(stdout)
-		render.RenderListTable(tasks, stdout, isTTY)
+		render.RenderListTable(tasks, stdout, isTTY, branches)
 	}
 	return 0
 }
@@ -237,13 +273,8 @@ func cmdEdit(ctx context.Context, st *store.Store, ref, project string, stderr i
 }
 
 func cmdState(ctx context.Context, st *store.Store, ref, status, project string, stderr io.Writer) int {
-	validStates := map[string]bool{
-		"filed": true, "started": true, "implemented": true, "merged": true,
-		"indexed": true, "deleted": true, "deferred": true, "failed": true,
-		"undefined": true,
-	}
 	if !validStates[status] {
-		fmt.Fprintf(stderr, "labyrinth: invalid state: %s (must be one of: filed, started, implemented, merged, indexed, deleted, deferred, failed, undefined)\n", status)
+		fmt.Fprint(stderr, invalidStateMsg(status))
 		return 1
 	}
 	project, err := resolveProject(st, project)

@@ -6,11 +6,23 @@ import (
 )
 
 type flagDef struct {
-	name   string
-	short  string
-	value  any
-	usage  string
-	isBool bool
+	name    string
+	short   string
+	value   any
+	usage   string
+	isBool  bool
+	isMulti bool
+}
+
+// setStringFlag stores a string flag value; multi flags accumulate every
+// occurrence instead of overwriting the previous one.
+func setStringFlag(f *flagDef, val string) {
+	if f.isMulti {
+		s := f.value.(*[]string)
+		*s = append(*s, val)
+		return
+	}
+	*(f.value.(*string)) = val
 }
 
 func parseArgs(args []string, flags []flagDef) (positionals []string, err error) {
@@ -25,7 +37,7 @@ func parseArgs(args []string, flags []flagDef) (positionals []string, err error)
 				found := false
 				for _, f := range flags {
 					if f.name == name && !f.isBool {
-						*(f.value.(*string)) = val
+						setStringFlag(&f, val)
 						found = true
 						break
 					}
@@ -44,7 +56,7 @@ func parseArgs(args []string, flags []flagDef) (positionals []string, err error)
 							if i >= len(args) {
 								return nil, fmt.Errorf("flag --%s requires a value", name)
 							}
-							*(f.value.(*string)) = args[i]
+							setStringFlag(&f, args[i])
 						}
 						found = true
 						break
@@ -67,7 +79,7 @@ func parseArgs(args []string, flags []flagDef) (positionals []string, err error)
 							if i >= len(args) {
 								return nil, fmt.Errorf("flag -%s requires a value", name)
 							}
-							*(f.value.(*string)) = args[i]
+							setStringFlag(&f, args[i])
 						}
 						found = true
 						break

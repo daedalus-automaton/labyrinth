@@ -204,7 +204,7 @@ func RunComplete(ctx context.Context, st *store.Store, shell string, args []stri
 	case "new":
 		printFlags(subcmd)
 	case "list":
-		if valueFlagPending(subcmdArgs, cursor, "-s", "--state") {
+		if valueFlagPending(subcmdArgs, cursor, "-s", "--state", "-h", "--hide") {
 			printStates()
 		} else {
 			printFlags(subcmd)
@@ -353,7 +353,7 @@ func printFlags(subcmd string) {
 	flags := map[string][]string{
 		"init":        {},
 		"new":         {"--brief", "--desc", "-p", "--project", "--effort", "-e"},
-		"list":        {"-s", "--state", "-p", "--project", "--json"},
+		"list":        {"-s", "--state", "-b", "--branches", "-a", "--all", "-h", "--hide", "-p", "--project", "--json"},
 		"projects":    {"--json"},
 		"show":        {"--json", "-p", "--project"},
 		"set":         {"--title", "--brief", "--effort", "-e", "-p", "--project"},
