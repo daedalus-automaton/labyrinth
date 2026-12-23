@@ -263,7 +263,7 @@ func cmdState(ctx context.Context, st *store.Store, ref, status, project string,
 	return 0
 }
 
-func cmdAttach(ctx context.Context, st *store.Store, ref, branch, project string, stderr io.Writer) int {
+func cmdAttach(ctx context.Context, st *store.Store, ref, branch, commitHash, project string, stderr io.Writer) int {
 	project, err := resolveProject(st, project)
 	if err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
@@ -291,6 +291,14 @@ func cmdAttach(ctx context.Context, st *store.Store, ref, branch, project string
 	if err := st.UpdateTaskBranch(task.ID, branch); err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
+	}
+	if commitHash != "" {
+		// Omitted --commit leaves any stored hash unchanged; a given hash is
+		// stored verbatim (trimmed) with no repo validation.
+		if err := st.UpdateTaskCommit(task.ID, strings.TrimSpace(commitHash)); err != nil {
+			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			return 1
+		}
 	}
 	return 0
 }
@@ -366,7 +374,7 @@ func cmdGrade(ctx context.Context, st *store.Store, taskRefs []string, project s
 	}
 	hasFailure := false
 	for _, r := range results {
-		if !r.Merged && r.Branch != "" {
+		if !r.Merged && (r.Branch != "" || r.CommitHash != "") {
 			hasFailure = true
 		}
 	}

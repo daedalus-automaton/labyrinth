@@ -10,13 +10,14 @@ import (
 )
 
 type GradeResult struct {
-	TaskID   int64
-	TaskSlug string
-	Branch   string
-	Merged   bool
-	Message  string
-	TipSHA   string
-	BaseSHA  string
+	TaskID     int64
+	TaskSlug   string
+	Branch     string
+	CommitHash string
+	Merged     bool
+	Message    string
+	TipSHA     string
+	BaseSHA    string
 }
 
 type Grader struct {
@@ -35,16 +36,25 @@ func NewGrader(repo, base string) *Grader {
 
 func (g *Grader) GradeTask(ctx context.Context, task *store.Task) (GradeResult, error) {
 	result := GradeResult{
-		TaskID:   task.ID,
-		TaskSlug: task.Slug,
-		Branch:   task.Branch,
+		TaskID:     task.ID,
+		TaskSlug:   task.Slug,
+		Branch:     task.Branch,
+		CommitHash: task.CommitHash,
 	}
 	if task.Branch == "" {
-		result.Message = "no branch bound"
-		return result, nil
+		if task.CommitHash == "" {
+			result.Message = "no branch bound"
+			return result, nil
+		}
+		return g.gradeByCommit(ctx, task.CommitHash, result)
 	}
 	tipSHA, err := git.RevParse(ctx, g.repo, "refs/heads/"+task.Branch)
 	if err != nil {
+		if task.CommitHash != "" {
+			// Dangling bound branch (swept, renamed): the stored commit hash
+			// is the merge evidence instead.
+			return g.gradeByCommit(ctx, task.CommitHash, result)
+		}
 		result.Message = fmt.Sprintf("branch not found: %s", task.Branch)
 		return result, nil
 	}
@@ -66,6 +76,52 @@ func (g *Grader) GradeTask(ctx context.Context, task *store.Task) (GradeResult, 
 		result.Message = "not merged"
 	}
 	return result, nil
+}
+
+// gradeByCommit verifies a task from its stored commit hash: the hash must
+// name an object in the repo and be reachable from the repo's default branch.
+// An unknown hash reports not-verified and leaves the verdict unset. Squash
+// landings are invisible here (the squashed commit is a new object); those
+// still need the resolvable-branch path or a manual state change.
+func (g *Grader) gradeByCommit(ctx context.Context, commitHash string, result GradeResult) (GradeResult, error) {
+	sha, err := git.RevParseCommit(ctx, g.repo, commitHash)
+	if err != nil {
+		result.Message = fmt.Sprintf("commit hash not found in repo: %s", commitHash)
+		return result, nil
+	}
+	result.TipSHA = sha
+	defBranch, err := git.GetDefaultBranch(ctx, g.repo)
+	if err != nil {
+		// Soft per-task report: one unresolvable default branch must not
+		// abort the rest of the sweep.
+		result.Message = err.Error()
+		return result, nil
+	}
+	if _, err := git.RevParse(ctx, g.repo, defBranch); err != nil {
+		// origin/HEAD can name a branch with no resolvable local ref;
+		// merge-base would exit 128 on the bare name, so soft per-task
+		// report here too instead of aborting the sweep.
+		result.Message = fmt.Sprintf("base branch not found: %s", defBranch)
+		return result, nil
+	}
+	reachable, err := git.MergeBaseIsAncestor(ctx, g.repo, sha, defBranch)
+	if err != nil {
+		return result, err
+	}
+	if reachable {
+		result.Merged = true
+		result.Message = fmt.Sprintf("merged: commit %s reachable from %s", shortSHA(sha), defBranch)
+	} else {
+		result.Message = fmt.Sprintf("not merged: commit %s not reachable from %s", shortSHA(sha), defBranch)
+	}
+	return result, nil
+}
+
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }
 
 func (g *Grader) isMerged(ctx context.Context, tipSHA, baseSHA, taskBranch string) (bool, error) {
@@ -265,7 +321,10 @@ func GradeTasks(ctx context.Context, st *store.Store, project string, taskRefs [
 func filterTasksForGrading(tasks []*store.Task) []*store.Task {
 	var filtered []*store.Task
 	for _, t := range tasks {
-		if t.Status == "filed" || t.Status == "started" || t.Status == "implemented" {
+		open := t.Status == "filed" || t.Status == "started" || t.Status == "implemented"
+		// Eligible when there is anything to verify: a bound branch or a
+		// stored commit hash.
+		if open && (t.Branch != "" || t.CommitHash != "") {
 			filtered = append(filtered, t)
 		}
 	}

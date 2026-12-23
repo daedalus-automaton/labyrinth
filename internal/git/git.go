@@ -158,6 +158,18 @@ func RevParse(ctx context.Context, repoPath, ref string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// RevParseCommit resolves ref to a commit object, verifying it names an
+// existing commit: bare rev-parse echoes unknown SHA-shaped input with a
+// zero exit, so --verify plus the ^{commit} peel reject missing and
+// non-commit objects alike.
+func RevParseCommit(ctx context.Context, repoPath, ref string) (string, error) {
+	out, err := run(ctx, repoPath, "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
 func GetDefaultBranch(ctx context.Context, repoPath string) (string, error) {
 	out, err := run(ctx, repoPath, "symbolic-ref", "refs/remotes/origin/HEAD")
 	if err == nil {

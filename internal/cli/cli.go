@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 
 	"github.com/daedalus-garage/labyrinth/internal/complete"
@@ -132,8 +133,28 @@ func Run(opts RunOptions) int {
 	}
 	if subcmd == "completions" {
 		if len(args) < 2 {
-			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth completions <bash|zsh|fish>")
+			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth completions <bash|zsh|fish> | install [bash|zsh|fish]")
 			return 1
+		}
+		if args[1] == "install" {
+			if len(args) > 3 {
+				fmt.Fprintln(stderr, "labyrinth: usage: labyrinth completions install [bash|zsh|fish]")
+				return 1
+			}
+			shell := os.Getenv("SHELL")
+			if len(args) == 3 {
+				shell = args[2]
+			}
+			home, err := os.UserHomeDir()
+			if err != nil {
+				fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+				return 1
+			}
+			if err := complete.InstallCompletions(filepath.Base(shell), home); err != nil {
+				fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+				return 1
+			}
+			return 0
 		}
 		if err := complete.RunCompletions(args[1]); err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
@@ -276,19 +297,20 @@ func Run(opts RunOptions) int {
 		}
 		return cmdState(ctx, st, subArgs[0], subArgs[1], project, stderr)
 	case "attach":
-		var project string
+		var project, commit string
 		subArgs, err := parseArgs(args[1:], []flagDef{
 			{name: "project", short: "p", value: &project, usage: "project name"},
+			{name: "commit", short: "", value: &commit, usage: "commit hash to record alongside the branch"},
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 			return 1
 		}
 		if len(subArgs) < 2 {
-			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth attach <task> <branch-ref> [-p <project>]")
+			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth attach <task> <branch-ref> [--commit <hash>] [-p <project>]")
 			return 1
 		}
-		return cmdAttach(ctx, st, subArgs[0], subArgs[1], project, stderr)
+		return cmdAttach(ctx, st, subArgs[0], subArgs[1], commit, project, stderr)
 	case "defer":
 		var project string
 		subArgs, err := parseArgs(args[1:], []flagDef{
@@ -377,6 +399,12 @@ func Run(opts RunOptions) int {
 }
 
 func Main() int {
+	args := os.Args[1:]
+	if shouldAutoInstallCompletions(args, interactiveTerminal()) {
+		if home, err := os.UserHomeDir(); err == nil {
+			_ = complete.InstallCompletions(filepath.Base(os.Getenv("SHELL")), home)
+		}
+	}
 	return Run(RunOptions{
 		ConfigDir: "",
 		DBPath:    "",
@@ -384,4 +412,26 @@ func Main() int {
 		Stdout:    os.Stdout,
 		Stderr:    os.Stderr,
 	})
+}
+
+func shouldAutoInstallCompletions(args []string, interactive bool) bool {
+	if !interactive || len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "-v", "--version", "-h", "--help", "help", "version", "__complete", "completions":
+		return false
+	default:
+		return true
+	}
+}
+
+func interactiveTerminal() bool {
+	for _, f := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
+		info, err := f.Stat()
+		if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+			return false
+		}
+	}
+	return true
 }

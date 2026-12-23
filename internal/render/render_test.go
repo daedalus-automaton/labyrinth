@@ -52,6 +52,56 @@ func TestRenderListTable(t *testing.T) {
 	}
 }
 
+func TestRenderListTableBranchCommitColumns(t *testing.T) {
+	fullHash := "48d0246abcdef0123456789abcdef0123456789a"
+	tasks := []*store.Task{
+		{ID: 1, Status: "implemented", Slug: "bound-task", Branch: "feature/bound", CommitHash: fullHash, ChangedStatusAt: time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local).Unix()},
+		{ID: 2, Status: "filed", Slug: "bare-task", ChangedStatusAt: time.Date(2026, 1, 2, 11, 0, 0, 0, time.Local).Unix()},
+	}
+
+	var buf bytes.Buffer
+	render.RenderListTable(tasks, &buf, false)
+	output := buf.String()
+
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 lines (header + 2 rows), got %d: %s", len(lines), output)
+	}
+	if !strings.Contains(lines[0], "BRANCH") || !strings.Contains(lines[0], "COMMIT") {
+		t.Errorf("header missing BRANCH/COMMIT columns: %s", lines[0])
+	}
+
+	cells := func(line string) []string {
+		parts := strings.Split(line, "│")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		return parts
+	}
+
+	bound := cells(lines[1])
+	if len(bound) != 7 {
+		t.Fatalf("expected 7 columns, got %d: %s", len(bound), lines[1])
+	}
+	if bound[5] != "feature/bound" {
+		t.Errorf("branch cell: got %q, want feature/bound", bound[5])
+	}
+	if bound[6] != fullHash[:7] {
+		t.Errorf("commit cell: got %q, want short hash %q", bound[6], fullHash[:7])
+	}
+	if strings.Contains(output, fullHash[7:]) {
+		t.Errorf("full hash should not appear; commit column shows the short form: %s", output)
+	}
+
+	bare := cells(lines[2])
+	if len(bare) != 7 {
+		t.Fatalf("expected 7 columns, got %d: %s", len(bare), lines[2])
+	}
+	if bare[5] != "-" || bare[6] != "-" {
+		t.Errorf("unset branch/commit cells: got %q/%q, want -/-", bare[5], bare[6])
+	}
+}
+
 func TestRenderListTableNonTerminalWriterUncapped(t *testing.T) {
 	longEffort := strings.Repeat("very-long-effort-value/", 5)
 	tasks := []*store.Task{
@@ -131,6 +181,7 @@ func TestRenderShow(t *testing.T) {
 		"full_desc        :",
 		"status           :",
 		"branch           :",
+		"commit_hash      :",
 		"date_filed       :",
 		"changed_status_at:",
 		"effort           :",
@@ -313,6 +364,44 @@ func TestToJSONShow(t *testing.T) {
 	}
 	if _, ok := result["group_path"]; ok {
 		t.Errorf("group_path should not appear in json output: %v", result)
+	}
+}
+
+func TestToJSONCommitHash(t *testing.T) {
+	stored := "48d0246abcdef0123456789abcdef0123456789a"
+	tasks := []*store.Task{
+		{ID: 1, UUID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", Project: "testproj", Slug: "bound-task", Title: "Bound Task", Brief: "Brief", FullDesc: "Desc", Status: "implemented", Branch: "feature/bound", CommitHash: stored, DateFiled: 1000, ChangedStatusAt: 2000},
+		{ID: 2, UUID: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff", Project: "testproj", Slug: "bare-task", Title: "Bare Task", Brief: "Brief", FullDesc: "Desc", Status: "filed", DateFiled: 1000, ChangedStatusAt: 2000},
+	}
+
+	listData, err := render.ToJSONList(tasks)
+	if err != nil {
+		t.Fatalf("ToJSONList: %v", err)
+	}
+	var listResult []map[string]interface{}
+	if err := json.Unmarshal(listData, &listResult); err != nil {
+		t.Fatalf("unmarshal list: %v", err)
+	}
+	if len(listResult) != 2 {
+		t.Fatalf("expected 2 tasks, got %d", len(listResult))
+	}
+	if listResult[0]["commit_hash"] != stored {
+		t.Errorf("list commit_hash (stored): got %v, want %q", listResult[0]["commit_hash"], stored)
+	}
+	if listResult[1]["commit_hash"] != "" {
+		t.Errorf("list commit_hash (unset): got %v, want empty string", listResult[1]["commit_hash"])
+	}
+
+	showData, err := render.ToJSONShow(tasks[0])
+	if err != nil {
+		t.Fatalf("ToJSONShow: %v", err)
+	}
+	var showResult map[string]interface{}
+	if err := json.Unmarshal(showData, &showResult); err != nil {
+		t.Fatalf("unmarshal show: %v", err)
+	}
+	if showResult["commit_hash"] != stored {
+		t.Errorf("show commit_hash: got %v, want %q", showResult["commit_hash"], stored)
 	}
 }
 

@@ -1,9 +1,10 @@
 package store
 
-// migrateSchema brings pre-effort databases up to the current shape: it adds
-// the effort column and drops group_path (group data is discarded by design).
+// migrateSchema brings older databases up to the current shape: it adds the
+// effort and commit_hash columns and drops group_path (group data is
+// discarded by design).
 func (s *Store) migrateSchema() error {
-	hasEffort, hasGroupPath := false, false
+	hasEffort, hasGroupPath, hasCommitHash := false, false, false
 	rows, err := s.db.Query(`PRAGMA table_info(tasks)`)
 	if err != nil {
 		return err
@@ -21,6 +22,8 @@ func (s *Store) migrateSchema() error {
 			hasEffort = true
 		case "group_path":
 			hasGroupPath = true
+		case "commit_hash":
+			hasCommitHash = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -32,6 +35,15 @@ func (s *Store) migrateSchema() error {
 			// pragma check above and this ALTER, making the failure a spurious
 			// duplicate column; proceed if the column now exists.
 			now, cerr := s.hasColumn("effort")
+			if cerr != nil || !now {
+				return err
+			}
+		}
+	}
+	if !hasCommitHash {
+		if _, err := s.db.Exec(`ALTER TABLE tasks ADD COLUMN commit_hash TEXT`); err != nil {
+			// Same spurious duplicate-column race as the effort column above.
+			now, cerr := s.hasColumn("commit_hash")
 			if cerr != nil || !now {
 				return err
 			}

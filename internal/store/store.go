@@ -33,6 +33,7 @@ type Task struct {
 	FullDesc        string
 	Status          string
 	Branch          string
+	CommitHash      string
 	DateFiled       int64
 	ChangedStatusAt int64
 	Effort          string
@@ -98,6 +99,7 @@ func (s *Store) initSchema() error {
 			full_desc         TEXT NOT NULL DEFAULT '',
 			status            TEXT NOT NULL DEFAULT 'filed',
 			branch            TEXT,
+			commit_hash       TEXT,
 			date_filed        INTEGER NOT NULL,
 			changed_status_at INTEGER NOT NULL,
 			effort            TEXT NOT NULL DEFAULT ''
@@ -212,11 +214,11 @@ func (s *Store) CreateTask(project, title, brief, fullDesc, effort string) (*Tas
 
 func (s *Store) GetTaskByID(id int64) (*Task, error) {
 	row := s.db.QueryRow(
-		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, effort
+		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort
 		 FROM tasks WHERE id = ?`, id,
 	)
 	var t Task
-	if err := row.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
+	if err := row.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("task not found")
 		}
@@ -242,7 +244,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	}
 	var tasks []*Task
 	rows, err := s.db.Query(
-		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, effort
+		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort
 		 FROM tasks WHERE project = ? AND slug = ?`,
 		project, ref,
 	)
@@ -252,7 +254,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var t Task
-		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
+		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, &t)
@@ -269,7 +271,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	}
 	likeRef := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(ref) + "%"
 	rows, err = s.db.Query(
-		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, effort
+		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort
 		 FROM tasks WHERE project = ? AND slug LIKE ? ESCAPE '\' ORDER BY slug`,
 		project, likeRef,
 	)
@@ -279,7 +281,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var t Task
-		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
+		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, &t)
@@ -341,7 +343,7 @@ func generateUUID() string {
 }
 
 func (s *Store) ListTasks(project, stateFilter string) ([]*Task, error) {
-	query := `SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), date_filed, changed_status_at, effort FROM tasks WHERE project = ?`
+	query := `SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort FROM tasks WHERE project = ?`
 	args := []any{project}
 	if stateFilter != "" {
 		query += ` AND status = ?`
@@ -356,7 +358,7 @@ func (s *Store) ListTasks(project, stateFilter string) ([]*Task, error) {
 	var tasks []*Task
 	for rows.Next() {
 		var t Task
-		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
+		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, &t)
@@ -419,6 +421,11 @@ func (s *Store) UpdateTaskStatus(id int64, status string) error {
 
 func (s *Store) UpdateTaskBranch(id int64, branch string) error {
 	_, err := s.db.Exec(`UPDATE tasks SET branch = ? WHERE id = ?`, branch, id)
+	return err
+}
+
+func (s *Store) UpdateTaskCommit(id int64, commitHash string) error {
+	_, err := s.db.Exec(`UPDATE tasks SET commit_hash = ? WHERE id = ?`, commitHash, id)
 	return err
 }
 
