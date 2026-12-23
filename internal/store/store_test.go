@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -612,30 +613,76 @@ func TestListTasksEffortVerbatim(t *testing.T) {
 	}
 }
 
+// ListTasks ranks by status tier first — unlisted states above implemented,
+// implemented above merged, merged above filed — and orders within each tier
+// by changed_status_at ASC. The stamps here run opposite to the tier ranks,
+// so a pure changed_status_at sort would produce the exact reverse order.
 func TestListTasksSortOrder(t *testing.T) {
 	store, _ := newTestStore(t)
 	defer store.Close()
 
 	store.RegisterProject("testproj", "/path/to/repo")
-	t1, _ := store.CreateTask("testproj", "Task 1", "B", "D", "")
-	t2, _ := store.CreateTask("testproj", "Task 2", "B", "D", "")
-	t3, _ := store.CreateTask("testproj", "Task 3", "B", "D", "")
+	s, _ := store.CreateTask("testproj", "Started", "B", "D", "")
+	i1, _ := store.CreateTask("testproj", "Implemented 1", "B", "D", "")
+	i2, _ := store.CreateTask("testproj", "Implemented 2", "B", "D", "")
+	m, _ := store.CreateTask("testproj", "Merged", "B", "D", "")
+	f, _ := store.CreateTask("testproj", "Filed", "B", "D", "")
 
-	store.UpdateTaskStatus(t1.ID, "implemented")
-	store.UpdateTaskStatus(t2.ID, "implemented")
+	store.UpdateTaskStatus(s.ID, "started")
+	store.UpdateTaskStatus(i1.ID, "implemented")
+	store.UpdateTaskStatus(i2.ID, "implemented")
+	store.UpdateTaskStatus(m.ID, "merged")
+	store.UpdateTaskStatus(f.ID, "filed")
+
+	// Lower tiers carry older stamps: ordering by time alone would list
+	// filed first and started last.
+	now := time.Now().Unix()
+	stamps := map[int64]int64{s.ID: now, i2.ID: now - 1, i1.ID: now - 2, m.ID: now - 3, f.ID: now - 4}
+	for id, at := range stamps {
+		if _, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, at, id); err != nil {
+			t.Fatalf("stamp task %d: %v", id, err)
+		}
+	}
+
+	tasks, err := store.ListTasks("testproj", "")
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 5 {
+		t.Fatalf("expected 5 tasks, got %d", len(tasks))
+	}
+	want := []int64{s.ID, i1.ID, i2.ID, m.ID, f.ID}
+	got := make([]int64, 0, len(tasks))
+	for _, task := range tasks {
+		got = append(got, task.ID)
+	}
+	if !slices.Equal(want, got) {
+		t.Errorf("wrong tier order: got %v, want %v", got, want)
+	}
+}
+
+// A merged task stamped days ago still lists above a freshly filed task:
+// tier rank outranks changed_status_at across the merged/filed boundary,
+// and a single-state filter keeps the same internal ordering.
+func TestListTasksMergedAboveFiled(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	m1, _ := store.CreateTask("testproj", "Merged 1", "B", "D", "")
+	m2, _ := store.CreateTask("testproj", "Merged 2", "B", "D", "")
+	f, _ := store.CreateTask("testproj", "Filed", "B", "D", "")
+
+	store.UpdateTaskStatus(m1.ID, "merged")
+	store.UpdateTaskStatus(m2.ID, "merged")
+	store.UpdateTaskStatus(f.ID, "filed")
 
 	now := time.Now().Unix()
-	_, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, now-2, t1.ID)
-	if err != nil {
-		t.Fatalf("stamp t1: %v", err)
-	}
-	_, err = store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, now-1, t2.ID)
-	if err != nil {
-		t.Fatalf("stamp t2: %v", err)
-	}
-	_, err = store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, now-3, t3.ID)
-	if err != nil {
-		t.Fatalf("stamp t3: %v", err)
+	stamps := map[int64]int64{m1.ID: now - 3*24*60*60, m2.ID: now - 24*60*60, f.ID: now}
+	for id, at := range stamps {
+		if _, err := store.db.Exec(`UPDATE tasks SET changed_status_at = ? WHERE id = ?`, at, id); err != nil {
+			t.Fatalf("stamp task %d: %v", id, err)
+		}
 	}
 
 	tasks, err := store.ListTasks("testproj", "")
@@ -643,10 +690,18 @@ func TestListTasksSortOrder(t *testing.T) {
 		t.Fatalf("ListTasks: %v", err)
 	}
 	if len(tasks) != 3 {
-		t.Fatalf("expected 3 tasks")
+		t.Fatalf("expected 3 tasks, got %d", len(tasks))
 	}
-	if tasks[0].ID != t3.ID || tasks[1].ID != t1.ID || tasks[2].ID != t2.ID {
-		t.Errorf("wrong sort order: %v", tasks)
+	if tasks[0].ID != m1.ID || tasks[1].ID != m2.ID || tasks[2].ID != f.ID {
+		t.Errorf("older merged tasks should list above the fresh filed task: %v", tasks)
+	}
+
+	tasks, err = store.ListTasks("testproj", "merged")
+	if err != nil {
+		t.Fatalf("ListTasks merged filter: %v", err)
+	}
+	if len(tasks) != 2 || tasks[0].ID != m1.ID || tasks[1].ID != m2.ID {
+		t.Errorf("filtered merged result should stay time-ordered: %v", tasks)
 	}
 }
 
