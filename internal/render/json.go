@@ -17,6 +17,7 @@ type JSONTask struct {
 	FullDesc        string `json:"full_desc"`
 	Status          string `json:"status"`
 	Branch          string `json:"branch"`
+	CommitHash      string `json:"commit_hash"`
 	DateFiled       int64  `json:"date_filed"`
 	ChangedStatusAt int64  `json:"changed_status_at"`
 	Effort          string `json:"effort"`
@@ -35,6 +36,7 @@ func ToJSONList(tasks []*store.Task) ([]byte, error) {
 			FullDesc:        t.FullDesc,
 			Status:          t.Status,
 			Branch:          t.Branch,
+			CommitHash:      t.CommitHash,
 			DateFiled:       t.DateFiled,
 			ChangedStatusAt: t.ChangedStatusAt,
 			Effort:          t.EffectiveEffort(),
@@ -74,6 +76,7 @@ func ToJSONShow(task *store.Task) ([]byte, error) {
 		FullDesc:        task.FullDesc,
 		Status:          task.Status,
 		Branch:          task.Branch,
+		CommitHash:      task.CommitHash,
 		DateFiled:       task.DateFiled,
 		ChangedStatusAt: task.ChangedStatusAt,
 		Effort:          task.EffectiveEffort(),

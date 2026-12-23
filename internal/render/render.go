@@ -152,6 +152,8 @@ func RenderListTable(tasks []*store.Task, out io.Writer, isTTY bool) {
 		{Header: "EFFORT", Flex: true},
 		{Header: "SLUG", Flex: true},
 		{Header: "CHANGED", Flex: false},
+		{Header: "BRANCH", Flex: true},
+		{Header: "COMMIT", Flex: false},
 	}
 	for i := range cols {
 		cols[i].Values = make([]string, len(tasks))
@@ -162,8 +164,26 @@ func RenderListTable(tasks []*store.Task, out io.Writer, isTTY bool) {
 		cols[2].Values[i] = singleLine(t.EffectiveEffort())
 		cols[3].Values[i] = t.Slug
 		cols[4].Values[i] = FormatTime(t.ChangedStatusAt)
+		cols[5].Values[i] = orDash(t.Branch)
+		cols[6].Values[i] = orDash(shortHash(t.CommitHash))
 	}
 	RenderTable(cols, out, isTTY)
+}
+
+// shortHash renders a commit hash in the 7-char short form; orDash maps the
+// empty string to "-" so unset cells stay visible in the table.
+func shortHash(hash string) string {
+	if len(hash) > 7 {
+		return hash[:7]
+	}
+	return hash
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
 
 func RenderProjectsTable(projects []store.Project, counts map[string][2]int, out io.Writer, isTTY bool) {
@@ -198,6 +218,7 @@ func RenderShow(task *store.Task, out io.Writer) {
 		{"full_desc", task.FullDesc},
 		{"status", task.Status},
 		{"branch", task.Branch},
+		{"commit_hash", task.CommitHash},
 		{"date_filed", FormatTime(task.DateFiled)},
 		{"changed_status_at", FormatTime(task.ChangedStatusAt)},
 		{"effort", task.EffectiveEffort()},

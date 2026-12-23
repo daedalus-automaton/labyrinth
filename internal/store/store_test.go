@@ -898,6 +898,81 @@ func TestUpdateTaskBranch(t *testing.T) {
 	}
 }
 
+func TestUpdateTaskCommitRoundTrip(t *testing.T) {
+	store, _ := newTestStore(t)
+	defer store.Close()
+
+	store.RegisterProject("testproj", "/path/to/repo")
+	created, err := store.CreateTask("testproj", "Commit Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	// A fresh task carries no hash on any read path.
+	fresh, err := store.GetTaskByID(created.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID: %v", err)
+	}
+	if fresh.CommitHash != "" {
+		t.Errorf("fresh task commit hash: got %q, want empty", fresh.CommitHash)
+	}
+	byRef, err := store.ResolveTaskRef("testproj", fresh.Slug)
+	if err != nil {
+		t.Fatalf("ResolveTaskRef: %v", err)
+	}
+	if byRef.CommitHash != "" {
+		t.Errorf("fresh task hash via ref: got %q, want empty", byRef.CommitHash)
+	}
+	listed, err := store.ListTasks("testproj", "")
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(listed) != 1 || listed[0].CommitHash != "" {
+		t.Errorf("fresh task hash via list: got %q, want empty", listed[0].CommitHash)
+	}
+
+	const hash = "48d0246abcdef0123456789abcdef0123456789a"
+	if err := store.UpdateTaskCommit(created.ID, hash); err != nil {
+		t.Fatalf("UpdateTaskCommit: %v", err)
+	}
+
+	// The hash survives through every read path.
+	got, err := store.GetTaskByID(created.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID after commit: %v", err)
+	}
+	if got.CommitHash != hash {
+		t.Errorf("commit hash: got %q, want %q", got.CommitHash, hash)
+	}
+	byRef, err = store.ResolveTaskRef("testproj", got.Slug)
+	if err != nil {
+		t.Fatalf("ResolveTaskRef after commit: %v", err)
+	}
+	if byRef.CommitHash != hash {
+		t.Errorf("commit hash via ref: got %q, want %q", byRef.CommitHash, hash)
+	}
+	listed, err = store.ListTasks("testproj", "")
+	if err != nil {
+		t.Fatalf("ListTasks after commit: %v", err)
+	}
+	if listed[0].CommitHash != hash {
+		t.Errorf("commit hash via list: got %q, want %q", listed[0].CommitHash, hash)
+	}
+
+	// Branch and commit are independent columns: rebinding a branch without
+	// a hash leaves the stored hash alone.
+	if err := store.UpdateTaskBranch(created.ID, "feature/other"); err != nil {
+		t.Fatalf("UpdateTaskBranch: %v", err)
+	}
+	got, err = store.GetTaskByID(created.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID after branch: %v", err)
+	}
+	if got.Branch != "feature/other" || got.CommitHash != hash {
+		t.Errorf("branch=%q hash=%q, want feature/other and %q", got.Branch, got.CommitHash, hash)
+	}
+}
+
 func TestRetentionSweepClosedPast14Days(t *testing.T) {
 	store, _ := newTestStore(t)
 	defer store.Close()
@@ -1254,6 +1329,115 @@ func TestOpenStoreMigratesPreEffortSchema(t *testing.T) {
 	}
 	if task.EffectiveEffort() != "low" {
 		t.Errorf("migrated task should read low, got %q", task.EffectiveEffort())
+	}
+}
+
+func TestOpenStoreMigratesPreCommitHashSchema(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "legacy.db")
+
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	// The schema as it existed before commit_hash was introduced: effort is
+	// present, commit_hash is not.
+	_, err = raw.Exec(`
+		CREATE TABLE projects (
+			name      TEXT PRIMARY KEY,
+			repo_path TEXT NOT NULL DEFAULT ''
+		);
+		CREATE TABLE tasks (
+			id                INTEGER PRIMARY KEY,
+			uuid              TEXT NOT NULL,
+			project           TEXT NOT NULL REFERENCES projects(name),
+			slug              TEXT NOT NULL,
+			title             TEXT NOT NULL,
+			brief             TEXT NOT NULL DEFAULT '',
+			full_desc         TEXT NOT NULL DEFAULT '',
+			status            TEXT NOT NULL DEFAULT 'filed',
+			branch            TEXT,
+			date_filed        INTEGER NOT NULL,
+			changed_status_at INTEGER NOT NULL,
+			effort            TEXT NOT NULL DEFAULT ''
+		);
+		CREATE UNIQUE INDEX idx_tasks_project_slug ON tasks(project, slug);
+	`)
+	if err != nil {
+		t.Fatalf("legacy schema: %v", err)
+	}
+	now := time.Now().Unix()
+	if _, err := raw.Exec(`INSERT INTO projects (name, repo_path) VALUES ('legacy', '/path/legacy')`); err != nil {
+		t.Fatalf("insert legacy project: %v", err)
+	}
+	if _, err := raw.Exec(`INSERT INTO tasks (uuid, project, slug, title, brief, full_desc, status, branch, date_filed, changed_status_at, effort)
+		VALUES ('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'legacy', 'old-task', 'Old Task', 'Brief', 'Desc', 'implemented', 'feat/old', ?, ?, 'high')`, now, now); err != nil {
+		t.Fatalf("insert legacy task: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close legacy db: %v", err)
+	}
+
+	st, _, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore on pre-commit-hash db: %v", err)
+	}
+
+	columns := make(map[string]bool)
+	rows, err := st.db.Query(`PRAGMA table_info(tasks)`)
+	if err != nil {
+		t.Fatalf("table_info: %v", err)
+	}
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, ctype string
+		var dflt any
+		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			t.Fatalf("scan table_info: %v", err)
+		}
+		columns[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("table_info rows: %v", err)
+	}
+	rows.Close()
+	st.Close()
+
+	if !columns["commit_hash"] {
+		t.Errorf("commit_hash column missing after migration: %v", columns)
+	}
+	if !columns["effort"] {
+		t.Errorf("effort column should survive migration: %v", columns)
+	}
+
+	// Re-opening the migrated database is a no-op, not a duplicate ALTER.
+	st2, _, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("re-open migrated db: %v", err)
+	}
+	defer st2.Close()
+
+	task, err := st2.GetTaskByID(1)
+	if err != nil {
+		t.Fatalf("GetTaskByID after migration: %v", err)
+	}
+	if task.CommitHash != "" {
+		t.Errorf("migrated task commit hash should read empty, got %q", task.CommitHash)
+	}
+	if task.Branch != "feat/old" {
+		t.Errorf("migrated task branch should survive: got %q", task.Branch)
+	}
+
+	const hash = "48d0246abcdef0123456789abcdef0123456789a"
+	if err := st2.UpdateTaskCommit(task.ID, hash); err != nil {
+		t.Fatalf("UpdateTaskCommit after migration: %v", err)
+	}
+	task, err = st2.GetTaskByID(task.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID after write: %v", err)
+	}
+	if task.CommitHash != hash {
+		t.Errorf("commit hash round-trip after migration: got %q, want %q", task.CommitHash, hash)
 	}
 }
 

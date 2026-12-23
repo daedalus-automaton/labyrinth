@@ -1136,3 +1136,415 @@ func TestGraderBranchNotFound(t *testing.T) {
 		t.Errorf("message: got %q, want branch not found", result.Message)
 	}
 }
+
+// TestGradeDanglingBranchReachableCommitHashMerges pins the wings stuck-task
+// scenario: the bound branch was swept after the work landed, but the stored
+// commit hash is reachable from the repo's default branch, so grade stamps
+// merged through the hash fallback.
+func TestGradeDanglingBranchReachableCommitHashMerges(t *testing.T) {
+	ctx := context.Background()
+	store, _, repoPath := newTestStoreWithRepo(t)
+	defer store.Close()
+
+	_, err := createCommit(ctx, repoPath, "Initial", "file.txt", "initial")
+	if err != nil {
+		t.Fatalf("create commit: %v", err)
+	}
+
+	err = createBranch(ctx, repoPath, "feat/landed", "master")
+	if err != nil {
+		t.Fatalf("create branch: %v", err)
+	}
+	err = checkoutBranch(ctx, repoPath, "feat/landed")
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	landedHash, err := createCommit(ctx, repoPath, "Feature work", "feature.txt", "feature content")
+	if err != nil {
+		t.Fatalf("feature commit: %v", err)
+	}
+	err = checkoutBranch(ctx, repoPath, "master")
+	if err != nil {
+		t.Fatalf("checkout master: %v", err)
+	}
+	err = mergeBranch(ctx, repoPath, "feat/landed", "Merge feat/landed")
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	err = deleteBranch(ctx, repoPath, "feat/landed")
+	if err != nil {
+		t.Fatalf("delete branch: %v", err)
+	}
+
+	task, err := store.CreateTask("testproj", "Dangling Branch Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if err := store.UpdateTaskBranch(task.ID, "feat/landed"); err != nil {
+		t.Fatalf("UpdateTaskBranch: %v", err)
+	}
+	if err := store.UpdateTaskCommit(task.ID, landedHash); err != nil {
+		t.Fatalf("UpdateTaskCommit: %v", err)
+	}
+	if err := store.UpdateTaskStatus(task.ID, "implemented"); err != nil {
+		t.Fatalf("UpdateTaskStatus: %v", err)
+	}
+
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	if err != nil {
+		t.Fatalf("GradeTasks: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	result := results[0]
+	if !result.Merged {
+		t.Errorf("expected merged=true for reachable commit hash, got false (message %q)", result.Message)
+	}
+	if !strings.Contains(result.Message, "reachable from") {
+		t.Errorf("message: got %q, want commit-reachability wording", result.Message)
+	}
+	if result.CommitHash != landedHash {
+		t.Errorf("result commit hash: got %q, want %q", result.CommitHash, landedHash)
+	}
+	if result.TipSHA != landedHash {
+		t.Errorf("result tip sha: got %q, want %q", result.TipSHA, landedHash)
+	}
+
+	updated, err := store.GetTaskByID(task.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID: %v", err)
+	}
+	if updated.Status != "merged" {
+		t.Errorf("task status: got %q, want merged", updated.Status)
+	}
+}
+
+// TestGradeResolvableBranchTakesPrecedenceOverHash pins the verification
+// order: when the bound branch resolves, the branch path produces the verdict
+// and the stored hash is not consulted (branch-path message is exactly
+// "merged", not the commit-reachability wording).
+func TestGradeResolvableBranchTakesPrecedenceOverHash(t *testing.T) {
+	ctx := context.Background()
+	store, _, repoPath := newTestStoreWithRepo(t)
+	defer store.Close()
+
+	_, err := createCommit(ctx, repoPath, "Initial", "file.txt", "initial")
+	if err != nil {
+		t.Fatalf("create commit: %v", err)
+	}
+
+	err = createBranch(ctx, repoPath, "feature/live", "master")
+	if err != nil {
+		t.Fatalf("create branch: %v", err)
+	}
+	err = checkoutBranch(ctx, repoPath, "feature/live")
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	tipHash, err := createCommit(ctx, repoPath, "Feature work", "feature.txt", "feature content")
+	if err != nil {
+		t.Fatalf("feature commit: %v", err)
+	}
+	err = checkoutBranch(ctx, repoPath, "master")
+	if err != nil {
+		t.Fatalf("checkout master: %v", err)
+	}
+	err = mergeBranch(ctx, repoPath, "feature/live", "Merge feature/live")
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+
+	task, err := store.CreateTask("testproj", "Live Branch Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if err := store.UpdateTaskBranch(task.ID, "feature/live"); err != nil {
+		t.Fatalf("UpdateTaskBranch: %v", err)
+	}
+	if err := store.UpdateTaskCommit(task.ID, tipHash); err != nil {
+		t.Fatalf("UpdateTaskCommit: %v", err)
+	}
+	if err := store.UpdateTaskStatus(task.ID, "implemented"); err != nil {
+		t.Fatalf("UpdateTaskStatus: %v", err)
+	}
+
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	if err != nil {
+		t.Fatalf("GradeTasks: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	if !results[0].Merged {
+		t.Errorf("expected merged=true, got false (message %q)", results[0].Message)
+	}
+	if results[0].Message != "merged" {
+		t.Errorf("message: got %q, want branch-path %q (hash fallback must not hijack a resolvable branch)", results[0].Message, "merged")
+	}
+	if results[0].TipSHA != tipHash {
+		t.Errorf("tip sha: got %q, want branch tip %q", results[0].TipSHA, tipHash)
+	}
+}
+
+// TestGradeResolvableBranchUnmergedIgnoresHash pins the other side of the
+// verification order: a resolvable-but-unmerged branch verdicts from the
+// branch path even when a hash is stored — the hash fallback must not rescue
+// an unmerged task.
+func TestGradeResolvableBranchUnmergedIgnoresHash(t *testing.T) {
+	ctx := context.Background()
+	store, _, repoPath := newTestStoreWithRepo(t)
+	defer store.Close()
+
+	_, err := createCommit(ctx, repoPath, "Initial", "file.txt", "initial")
+	if err != nil {
+		t.Fatalf("create commit: %v", err)
+	}
+
+	err = createBranch(ctx, repoPath, "feature/unmerged", "master")
+	if err != nil {
+		t.Fatalf("create branch: %v", err)
+	}
+	err = checkoutBranch(ctx, repoPath, "feature/unmerged")
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	tipHash, err := createCommit(ctx, repoPath, "Feature work", "feature.txt", "feature content")
+	if err != nil {
+		t.Fatalf("feature commit: %v", err)
+	}
+	err = checkoutBranch(ctx, repoPath, "master")
+	if err != nil {
+		t.Fatalf("checkout master: %v", err)
+	}
+
+	task, err := store.CreateTask("testproj", "Unmerged Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if err := store.UpdateTaskBranch(task.ID, "feature/unmerged"); err != nil {
+		t.Fatalf("UpdateTaskBranch: %v", err)
+	}
+	if err := store.UpdateTaskCommit(task.ID, tipHash); err != nil {
+		t.Fatalf("UpdateTaskCommit: %v", err)
+	}
+	if err := store.UpdateTaskStatus(task.ID, "implemented"); err != nil {
+		t.Fatalf("UpdateTaskStatus: %v", err)
+	}
+
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	if err != nil {
+		t.Fatalf("GradeTasks: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	if results[0].Merged {
+		t.Errorf("expected merged=false, got true")
+	}
+	if results[0].Message != "not merged" {
+		t.Errorf("message: got %q, want branch-path %q (commit fallback must not run for a resolvable branch)", results[0].Message, "not merged")
+	}
+
+	updated, err := store.GetTaskByID(task.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID: %v", err)
+	}
+	if updated.Status != "implemented" {
+		t.Errorf("task status: got %q, want implemented (unchanged)", updated.Status)
+	}
+}
+
+// TestGradeUnknownCommitHashNotVerified pins the not-verified face of the
+// fallback: a hash naming no object in the repo reports as such and leaves
+// the task open.
+func TestGradeUnknownCommitHashNotVerified(t *testing.T) {
+	ctx := context.Background()
+	store, _, repoPath := newTestStoreWithRepo(t)
+	defer store.Close()
+
+	_, err := createCommit(ctx, repoPath, "Initial", "file.txt", "initial")
+	if err != nil {
+		t.Fatalf("create commit: %v", err)
+	}
+
+	task, err := store.CreateTask("testproj", "Unknown Hash Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if err := store.UpdateTaskCommit(task.ID, strings.Repeat("d", 40)); err != nil {
+		t.Fatalf("UpdateTaskCommit: %v", err)
+	}
+	if err := store.UpdateTaskStatus(task.ID, "implemented"); err != nil {
+		t.Fatalf("UpdateTaskStatus: %v", err)
+	}
+
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	if err != nil {
+		t.Fatalf("GradeTasks: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	if results[0].Merged {
+		t.Errorf("expected merged=false for unknown hash, got true")
+	}
+	if !strings.Contains(results[0].Message, "commit hash not found in repo") {
+		t.Errorf("message: got %q, want not-verified wording", results[0].Message)
+	}
+
+	updated, err := store.GetTaskByID(task.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID: %v", err)
+	}
+	if updated.Status != "implemented" {
+		t.Errorf("task status: got %q, want implemented (unchanged)", updated.Status)
+	}
+}
+
+// TestGradeHashOnlyTaskSweptAndMerged pins the widened eligibility filter:
+// a bare sweep picks up an open task that has only a stored commit hash (no
+// branch) and stamps it merged, while a task with neither branch nor hash is
+// skipped entirely.
+func TestGradeHashOnlyTaskSweptAndMerged(t *testing.T) {
+	ctx := context.Background()
+	store, _, repoPath := newTestStoreWithRepo(t)
+	defer store.Close()
+
+	_, err := createCommit(ctx, repoPath, "Initial", "file.txt", "initial")
+	if err != nil {
+		t.Fatalf("create commit: %v", err)
+	}
+	landedHash, err := createCommit(ctx, repoPath, "Landed directly", "landed.txt", "landed")
+	if err != nil {
+		t.Fatalf("create commit: %v", err)
+	}
+
+	hashOnly, err := store.CreateTask("testproj", "Hash Only Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask hash-only: %v", err)
+	}
+	if err := store.UpdateTaskCommit(hashOnly.ID, landedHash); err != nil {
+		t.Fatalf("UpdateTaskCommit: %v", err)
+	}
+	if err := store.UpdateTaskStatus(hashOnly.ID, "implemented"); err != nil {
+		t.Fatalf("UpdateTaskStatus: %v", err)
+	}
+
+	bare, err := store.CreateTask("testproj", "Bare Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask bare: %v", err)
+	}
+
+	// Bare sweep: no task refs, every eligible open task of the project.
+	results, err := grade.GradeTasks(ctx, store, "testproj", nil, "", "develop", "master", false)
+	if err != nil {
+		t.Fatalf("GradeTasks: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result (bare task with neither branch nor hash must be skipped), got %d: %+v", len(results), results)
+	}
+	if results[0].TaskID != hashOnly.ID {
+		t.Errorf("result task: got id %d, want %d", results[0].TaskID, hashOnly.ID)
+	}
+	if !results[0].Merged {
+		t.Errorf("expected merged=true for hash-only task, got false (message %q)", results[0].Message)
+	}
+
+	updated, err := store.GetTaskByID(hashOnly.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID hash-only: %v", err)
+	}
+	if updated.Status != "merged" {
+		t.Errorf("hash-only task status: got %q, want merged", updated.Status)
+	}
+	bareTask, err := store.GetTaskByID(bare.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID bare: %v", err)
+	}
+	if bareTask.Status != "filed" {
+		t.Errorf("bare task status: got %q, want filed (sweep must not touch skipped tasks)", bareTask.Status)
+	}
+}
+
+// TestGradeSquashedHashWithDanglingBranchStaysOpen pins the accepted
+// limitation: a squash landing produces a new commit, so the original
+// branch-tip hash (dangling branch, object still present) is not reachable
+// from the default branch and the task stays open for a manual state change.
+func TestGradeSquashedHashWithDanglingBranchStaysOpen(t *testing.T) {
+	ctx := context.Background()
+	store, _, repoPath := newTestStoreWithRepo(t)
+	defer store.Close()
+
+	_, err := createCommit(ctx, repoPath, "Initial", "file.txt", "initial")
+	if err != nil {
+		t.Fatalf("create commit: %v", err)
+	}
+
+	err = createBranch(ctx, repoPath, "feat/squashed", "master")
+	if err != nil {
+		t.Fatalf("create branch: %v", err)
+	}
+	err = checkoutBranch(ctx, repoPath, "feat/squashed")
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	squashedHash, err := createCommit(ctx, repoPath, "Feature work", "feature.txt", "feature content")
+	if err != nil {
+		t.Fatalf("feature commit: %v", err)
+	}
+	err = checkoutBranch(ctx, repoPath, "master")
+	if err != nil {
+		t.Fatalf("checkout master: %v", err)
+	}
+	err = squashMergeBranch(ctx, repoPath, "feat/squashed", "Squash feat/squashed")
+	if err != nil {
+		t.Fatalf("squash merge: %v", err)
+	}
+	err = deleteBranch(ctx, repoPath, "feat/squashed")
+	if err != nil {
+		t.Fatalf("delete branch: %v", err)
+	}
+
+	task, err := store.CreateTask("testproj", "Squashed Task", "Brief", "Desc", "")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if err := store.UpdateTaskBranch(task.ID, "feat/squashed"); err != nil {
+		t.Fatalf("UpdateTaskBranch: %v", err)
+	}
+	if err := store.UpdateTaskCommit(task.ID, squashedHash); err != nil {
+		t.Fatalf("UpdateTaskCommit: %v", err)
+	}
+	if err := store.UpdateTaskStatus(task.ID, "implemented"); err != nil {
+		t.Fatalf("UpdateTaskStatus: %v", err)
+	}
+
+	results, err := grade.GradeTasks(ctx, store, "testproj", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
+	if err != nil {
+		t.Fatalf("GradeTasks: %v", err)
+	}
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	if results[0].Merged {
+		t.Errorf("expected merged=false for a squashed-away hash, got true")
+	}
+	if !strings.Contains(results[0].Message, "not reachable") {
+		t.Errorf("message: got %q, want not-reachable wording", results[0].Message)
+	}
+
+	updated, err := store.GetTaskByID(task.ID)
+	if err != nil {
+		t.Fatalf("GetTaskByID: %v", err)
+	}
+	if updated.Status != "implemented" {
+		t.Errorf("task status: got %q, want implemented (unchanged, manual state change owed)", updated.Status)
+	}
+}

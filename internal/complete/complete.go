@@ -359,7 +359,7 @@ func printFlags(subcmd string) {
 		"set":         {"--title", "--brief", "--effort", "-e", "-p", "--project"},
 		"edit":        {"-p", "--project"},
 		"state":       {"-p", "--project"},
-		"attach":      {"-p", "--project"},
+		"attach":      {"-p", "--project", "--commit"},
 		"defer":       {"-p", "--project"},
 		"delete":      {"-p", "--project"},
 		"index":       {"-p", "--project"},

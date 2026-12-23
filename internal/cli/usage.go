@@ -15,7 +15,7 @@ func printUsageTo(w io.Writer) {
        labyrinth set <task> [--title <t>] [--brief <b>] [--effort <level>] [-p <project>]
        labyrinth edit <task> [-p <project>]
        labyrinth state <task> <filed|started|implemented|merged|indexed|deleted|deferred|failed|undefined> [-p <project>]
-       labyrinth attach <task> <branch-ref> [-p <project>]
+       labyrinth attach <task> <branch-ref> [--commit <hash>] [-p <project>]
        labyrinth defer <task> [-p <project>]
        labyrinth delete <task> [-p <project>]
        labyrinth index <task> [-p <project>]

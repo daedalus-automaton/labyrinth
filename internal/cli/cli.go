@@ -297,19 +297,20 @@ func Run(opts RunOptions) int {
 		}
 		return cmdState(ctx, st, subArgs[0], subArgs[1], project, stderr)
 	case "attach":
-		var project string
+		var project, commit string
 		subArgs, err := parseArgs(args[1:], []flagDef{
 			{name: "project", short: "p", value: &project, usage: "project name"},
+			{name: "commit", short: "", value: &commit, usage: "commit hash to record alongside the branch"},
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 			return 1
 		}
 		if len(subArgs) < 2 {
-			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth attach <task> <branch-ref> [-p <project>]")
+			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth attach <task> <branch-ref> [--commit <hash>] [-p <project>]")
 			return 1
 		}
-		return cmdAttach(ctx, st, subArgs[0], subArgs[1], project, stderr)
+		return cmdAttach(ctx, st, subArgs[0], subArgs[1], commit, project, stderr)
 	case "defer":
 		var project string
 		subArgs, err := parseArgs(args[1:], []flagDef{

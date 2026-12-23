@@ -779,7 +779,7 @@ func TestCLIListJSON(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
-	expectedFields := []string{"\"id\"", "\"uuid\"", "\"project\"", "\"slug\"", "\"title\"", "\"brief\"", "\"full_desc\"", "\"status\"", "\"branch\"", "\"date_filed\"", "\"changed_status_at\"", "\"effort\""}
+	expectedFields := []string{"\"id\"", "\"uuid\"", "\"project\"", "\"slug\"", "\"title\"", "\"brief\"", "\"full_desc\"", "\"status\"", "\"branch\"", "\"commit_hash\"", "\"date_filed\"", "\"changed_status_at\"", "\"effort\""}
 	for _, field := range expectedFields {
 		if !strings.Contains(stdout, field) {
 			t.Errorf("missing JSON field %s: %s", field, stdout)
@@ -790,6 +790,91 @@ func TestCLIListJSON(t *testing.T) {
 	}
 	if strings.Contains(stdout, "group_path") {
 		t.Errorf("group_path should not appear in json output: %s", stdout)
+	}
+}
+
+func TestCLIListCommitColumns(t *testing.T) {
+	_, dbPath, repoPath, _, _ := newTestCLI(t)
+
+	ctx := context.Background()
+	err := createBranchForCLI(ctx, repoPath, "feature/listed", "master")
+	if err != nil {
+		t.Fatalf("createBranch: %v", err)
+	}
+	err = checkoutBranchForCLI(ctx, repoPath, "feature/listed")
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	hash, err := createCommitForCLI(ctx, repoPath, "Work", "feature.txt", "work")
+	if err != nil {
+		t.Fatalf("createCommit: %v", err)
+	}
+	err = checkoutBranchForCLI(ctx, repoPath, "master")
+	if err != nil {
+		t.Fatalf("checkout master: %v", err)
+	}
+
+	runCLI(t, dbPath, "new", "Bound Task", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Bare Task", "--brief", "B", "--desc", "D")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "")
+	boundID := tasks[0].ID
+	store.Close()
+
+	_, stderr, code := runCLI(t, dbPath, "attach", strconv.FormatInt(boundID, 10), "feature/listed", "--commit", hash)
+	if code != 0 {
+		t.Fatalf("attach exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+
+	stdout, stderr, code := runCLI(t, dbPath, "list")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "BRANCH") || !strings.Contains(stdout, "COMMIT") {
+		t.Errorf("missing BRANCH/COMMIT column headers: %s", stdout)
+	}
+
+	rowFor := func(slug string) string {
+		for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+			if strings.Contains(line, slug) {
+				return line
+			}
+		}
+		return ""
+	}
+	bound := rowFor("bound-task")
+	bare := rowFor("bare-task")
+	if bound == "" || bare == "" {
+		t.Fatalf("missing list rows: %s", stdout)
+	}
+	if !strings.Contains(bound, hash[:7]) {
+		t.Errorf("bound row should show the short commit hash: %s", bound)
+	}
+	if !strings.Contains(bound, "feature/listed") {
+		t.Errorf("bound row should show the bound branch: %s", bound)
+	}
+	if strings.Contains(stdout, hash[7:]) {
+		t.Errorf("commit column should show only the short form: %s", stdout)
+	}
+
+	bareCells := strings.Split(bare, "│")
+	if len(bareCells) != 7 {
+		t.Fatalf("expected 7 columns, got %d: %s", len(bareCells), bare)
+	}
+	if strings.TrimSpace(bareCells[5]) != "-" || strings.TrimSpace(bareCells[6]) != "-" {
+		t.Errorf("bare row branch/commit cells: got %q/%q, want -/-", strings.TrimSpace(bareCells[5]), strings.TrimSpace(bareCells[6]))
+	}
+
+	stdout, _, code = runCLI(t, dbPath, "list", "--json")
+	if code != 0 {
+		t.Errorf("json exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "\"commit_hash\": \""+hash+"\"") {
+		t.Errorf("list json should carry the stored commit hash: %s", stdout)
 	}
 }
 
@@ -1035,7 +1120,7 @@ func TestCLIShowJSON(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
-	expectedFields := []string{"\"id\"", "\"uuid\"", "\"project\"", "\"slug\"", "\"title\"", "\"brief\"", "\"full_desc\"", "\"status\"", "\"branch\"", "\"date_filed\"", "\"changed_status_at\"", "\"effort\""}
+	expectedFields := []string{"\"id\"", "\"uuid\"", "\"project\"", "\"slug\"", "\"title\"", "\"brief\"", "\"full_desc\"", "\"status\"", "\"branch\"", "\"commit_hash\"", "\"date_filed\"", "\"changed_status_at\"", "\"effort\""}
 	for _, field := range expectedFields {
 		if !strings.Contains(stdout, field) {
 			t.Errorf("missing JSON field %s: %s", field, stdout)
@@ -1661,6 +1746,98 @@ func TestCLIAttachProjectFlag(t *testing.T) {
 	}
 }
 
+func TestCLIAttachCommitFlag(t *testing.T) {
+	_, dbPath, repoPath, _, _ := newTestCLI(t)
+
+	ctx := context.Background()
+	err := createBranchForCLI(ctx, repoPath, "feature/committed", "master")
+	if err != nil {
+		t.Fatalf("createBranch: %v", err)
+	}
+	err = checkoutBranchForCLI(ctx, repoPath, "feature/committed")
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	hash, err := createCommitForCLI(ctx, repoPath, "Work", "feature.txt", "work")
+	if err != nil {
+		t.Fatalf("createCommit: %v", err)
+	}
+	err = checkoutBranchForCLI(ctx, repoPath, "master")
+	if err != nil {
+		t.Fatalf("checkout master: %v", err)
+	}
+	err = createBranchForCLI(ctx, repoPath, "feature/rebind", "master")
+	if err != nil {
+		t.Fatalf("createBranch 2: %v", err)
+	}
+
+	runCLI(t, dbPath, "new", "Test Task", "--brief", "Brief", "--desc", "Desc")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "")
+	taskID := tasks[0].ID
+	store.Close()
+
+	_, stderr, code := runCLI(t, dbPath, "attach", strconv.FormatInt(taskID, 10), "feature/committed", "--commit", hash)
+	if code != 0 {
+		t.Fatalf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+
+	store, _, err = lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	task, _ := store.GetTaskByID(taskID)
+	store.Close()
+
+	if task.Branch != "feature/committed" {
+		t.Errorf("branch: got %q, want feature/committed", task.Branch)
+	}
+	if task.CommitHash != hash {
+		t.Errorf("commit hash: got %q, want %q", task.CommitHash, hash)
+	}
+
+	// Rebinding without --commit leaves the stored hash untouched.
+	_, stderr, code = runCLI(t, dbPath, "attach", strconv.FormatInt(taskID, 10), "feature/rebind")
+	if code != 0 {
+		t.Fatalf("rebind exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+
+	store, _, err = lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	task, _ = store.GetTaskByID(taskID)
+	store.Close()
+
+	if task.Branch != "feature/rebind" {
+		t.Errorf("rebound branch: got %q, want feature/rebind", task.Branch)
+	}
+	if task.CommitHash != hash {
+		t.Errorf("hash must survive a rebind without --commit: got %q, want %q", task.CommitHash, hash)
+	}
+
+	// A given hash is stored trimmed.
+	_, stderr, code = runCLI(t, dbPath, "attach", strconv.FormatInt(taskID, 10), "feature/rebind", "--commit", "  "+hash+"  ")
+	if code != 0 {
+		t.Fatalf("trimmed-attach exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+
+	store, _, err = lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	task, _ = store.GetTaskByID(taskID)
+	store.Close()
+
+	if task.CommitHash != hash {
+		t.Errorf("hash should be stored trimmed: got %q, want %q", task.CommitHash, hash)
+	}
+}
+
 func TestCLIDefer(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 
@@ -1866,6 +2043,86 @@ func TestCLIGrade(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "merged") {
 		t.Errorf("missing merged status: %s", stdout)
+	}
+}
+
+// TestCLIGradeHashFallbackMerges pins the full fix through the CLI face: a
+// task attached to a branch (with its tip hash recorded) whose branch is
+// swept after the work lands in master grades merged and exits 0, instead of
+// sitting at implemented forever.
+func TestCLIGradeHashFallbackMerges(t *testing.T) {
+	_, dbPath, repoPath, _, _ := newTestCLI(t)
+
+	ctx := context.Background()
+	_, err := createCommitForCLI(ctx, repoPath, "Initial", "file.txt", "initial")
+	if err != nil {
+		t.Fatalf("create commit: %v", err)
+	}
+
+	err = createBranchForCLI(ctx, repoPath, "feat/swept", "master")
+	if err != nil {
+		t.Fatalf("create branch: %v", err)
+	}
+	err = checkoutBranchForCLI(ctx, repoPath, "feat/swept")
+	if err != nil {
+		t.Fatalf("checkout: %v", err)
+	}
+	hash, err := createCommitForCLI(ctx, repoPath, "Work", "feature.txt", "work")
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	err = checkoutBranchForCLI(ctx, repoPath, "master")
+	if err != nil {
+		t.Fatalf("checkout master: %v", err)
+	}
+	err = mergeBranchForCLI(ctx, repoPath, "feat/swept", "Merge feat/swept")
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+
+	runCLI(t, dbPath, "new", "Swept Task", "--brief", "B", "--desc", "D")
+
+	store, _, err := lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	tasks, _ := store.ListTasks("repo", "")
+	taskID := tasks[0].ID
+	store.Close()
+
+	// Attach while the branch still exists, then it gets swept.
+	_, stderr, code := runCLI(t, dbPath, "attach", strconv.FormatInt(taskID, 10), "feat/swept", "--commit", hash)
+	if code != 0 {
+		t.Fatalf("attach exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	store, _, err = lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	store.UpdateTaskStatus(taskID, "implemented")
+	store.Close()
+
+	if err := deleteBranchForCLI(ctx, repoPath, "feat/swept"); err != nil {
+		t.Fatalf("delete branch: %v", err)
+	}
+
+	stdout, stderr, code := runCLI(t, dbPath, "grade")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0 (hash fallback should merge), stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "merged") {
+		t.Errorf("missing merged status: %s", stdout)
+	}
+
+	store, _, err = lstore.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	task, _ := store.GetTaskByID(taskID)
+	store.Close()
+
+	if task.Status != "merged" {
+		t.Errorf("task status: got %q, want merged", task.Status)
 	}
 }
 
@@ -2844,6 +3101,15 @@ func mergeBranchForCLI(ctx context.Context, repoPath, branchName, message string
 	cmd.Dir = repoPath
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git merge: %w: %s", err, string(out))
+	}
+	return nil
+}
+
+func deleteBranchForCLI(ctx context.Context, repoPath, branchName string) error {
+	cmd := exec.CommandContext(ctx, "git", "branch", "-D", branchName)
+	cmd.Dir = repoPath
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git branch -D: %w: %s", err, string(out))
 	}
 	return nil
 }
