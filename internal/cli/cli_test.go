@@ -218,6 +218,238 @@ func TestCLIHelpSubcommand(t *testing.T) {
 	}
 }
 
+// Every subcommand that owns a usage block answers --help with it: exit 0,
+// the synopsis on stdout, nothing on stderr. help and version keep their
+// existing faces (pinned below) and the hidden __complete probe has no help
+// face by design, so neither appears here.
+func TestCLISubcommandHelp(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	cases := []struct {
+		subcmd string
+		want   []string
+	}{
+		{"init", []string{"usage: labyrinth init"}},
+		{"new", []string{"usage: labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--effort <level>]"}},
+		{"list", []string{"usage: labyrinth list [-s <state>] [-b | --branches] [-a | --all] [-h | --hide <status>...] [--json] [-p <project>]"}},
+		{"projects", []string{"usage: labyrinth projects [--json]"}},
+		{"show", []string{"usage: labyrinth show <task> [--json] [-p <project>]"}},
+		{"set", []string{"usage: labyrinth set <task> [--title <t>] [--brief <b>] [--effort <level>] [-p <project>]"}},
+		{"edit", []string{"usage: labyrinth edit <task> [-p <project>]"}},
+		{"state", []string{"usage: labyrinth state <task> <filed|started|implemented|merged|indexed|deleted|deferred|failed|undefined> [-p <project>]"}},
+		{"attach", []string{"usage: labyrinth attach <task> <branch-ref> [--commit <hash>] [-p <project>]"}},
+		{"defer", []string{"usage: labyrinth defer <task> [-p <project>]"}},
+		{"delete", []string{"usage: labyrinth delete <task> [-p <project>]"}},
+		{"index", []string{"usage: labyrinth index <task> [-p <project>]"}},
+		{"prune", []string{"usage: labyrinth prune [<task>...] [-p <project>]"}},
+		{"branches", []string{"usage: labyrinth branches [-p <project>]"}},
+		{"grade", []string{"usage: labyrinth grade [task...] [-d | --default | -b | --branch <ref>] [--json] [-p <project>]"}},
+		{"completions", []string{
+			"usage: labyrinth completions <bash|zsh|fish>",
+			"labyrinth completions install [bash|zsh|fish]",
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.subcmd, func(t *testing.T) {
+			stdout, stderr, code := runCLI(t, dbPath, tc.subcmd, "--help")
+			if code != 0 {
+				t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+			}
+			if stderr != "" {
+				t.Errorf("stderr should be empty for %s --help: %s", tc.subcmd, stderr)
+			}
+			for _, line := range tc.want {
+				if !strings.Contains(stdout, line) {
+					t.Errorf("%s --help missing synopsis line %q: %s", tc.subcmd, line, stdout)
+				}
+			}
+		})
+	}
+}
+
+// The flag list renders from the same short/long/usage copy as the parser's
+// flagDefs. list documents -h as --hide (below the top level only the long
+// --help form is help), new documents its flags, and flagless commands print
+// no flags section at all.
+func TestCLISubcommandHelpRendersFlags(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	stdout, _, code := runCLI(t, dbPath, "list", "--help")
+	if code != 0 {
+		t.Fatalf("list --help exit code: got %d, want 0", code)
+	}
+	for _, want := range []string{
+		"-p, --project <project>",
+		"-s, --state <state>",
+		"-b, --branches",
+		"-a, --all",
+		"-h, --hide <status>",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("list --help missing flag line %q: %s", want, stdout)
+		}
+	}
+
+	stdout, _, code = runCLI(t, dbPath, "new", "--help")
+	if code != 0 {
+		t.Fatalf("new --help exit code: got %d, want 0", code)
+	}
+	for _, want := range []string{
+		"--brief <text>",
+		"--desc <text>",
+		"-p, --project <project>",
+		"-e, --effort <level>",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("new --help missing flag line %q: %s", want, stdout)
+		}
+	}
+
+	stdout, _, code = runCLI(t, dbPath, "init", "--help")
+	if code != 0 {
+		t.Fatalf("init --help exit code: got %d, want 0", code)
+	}
+	if strings.Contains(stdout, "flags:") {
+		t.Errorf("flagless command should print no flags section: %s", stdout)
+	}
+}
+
+// help keeps answering with the full block even when --help rides along, and
+// version keeps its no-usage face: --help below the top level never invents
+// a usage block for either.
+func TestCLISubcommandHelpTopLevelFacesUnchanged(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	stdout, stderr, code := runCLI(t, dbPath, "help", "--help")
+	if code != 0 {
+		t.Errorf("help --help exit code: got %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "usage: labyrinth [-v | --version] [-h | --help]") {
+		t.Errorf("help --help should print the full block: %s", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr should be empty for help --help: %s", stderr)
+	}
+
+	stdout, _, code = runCLI(t, dbPath, "version", "--help")
+	if code != 0 {
+		t.Errorf("version --help exit code: got %d, want 0", code)
+	}
+	if strings.TrimSpace(stdout) == "" {
+		t.Errorf("version --help should print the version: %s", stdout)
+	}
+	if strings.Contains(stdout, "usage:") {
+		t.Errorf("version has no usage face and must not grow one: %s", stdout)
+	}
+}
+
+// Help short-circuits before any flag or argument validation: new --help
+// prints its usage instead of complaining about the missing --brief/--desc.
+func TestCLISubcommandHelpSkipsValidation(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	stdout, stderr, code := runCLI(t, dbPath, "new", "--help")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "usage: labyrinth new <title>") {
+		t.Errorf("new --help should print new's usage: %s", stdout)
+	}
+	if strings.Contains(stderr, "--brief is required") || strings.Contains(stderr, "--desc is required") {
+		t.Errorf("help must not run required-flag validation: %s", stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr should be empty for new --help: %s", stderr)
+	}
+}
+
+// The help face answers before any config or store work: it works even when
+// the database path does not exist.
+func TestCLISubcommandHelpNeedsNoStore(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "missing-dir", "test.db")
+
+	stdout, stderr, code := runCLI(t, dbPath, "list", "--help")
+	if code != 0 {
+		t.Errorf("exit code: got %d, want 0, stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "usage: labyrinth list") {
+		t.Errorf("list --help should print list's usage: %s", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr should be empty for list --help: %s", stderr)
+	}
+}
+
+// The -h collision stays settled: on list, -h is the value-taking --hide flag
+// (never help), and commands without a registered -h keep unregistered-flag
+// behavior — the long --help form is the only help below the top level.
+func TestCLIListShortHStaysHide(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	_, stderr, code := runCLI(t, dbPath, "list", "-h")
+	if code != 1 {
+		t.Errorf("list -h exit code: got %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "flag -h requires a value") {
+		t.Errorf("-h should still be the value-taking hide flag: %s", stderr)
+	}
+	if !strings.Contains(stderr, "usage: labyrinth list") {
+		t.Errorf("parse errors should show the subcommand usage: %s", stderr)
+	}
+
+	_, stderr, code = runCLI(t, dbPath, "projects", "-h")
+	if code != 1 {
+		t.Errorf("projects -h exit code: got %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "unknown flag: -h") {
+		t.Errorf("commands without -h keep unregistered-flag behavior: %s", stderr)
+	}
+	if !strings.Contains(stderr, "usage: labyrinth projects") {
+		t.Errorf("parse errors should show the subcommand usage: %s", stderr)
+	}
+}
+
+// A flag parse failure on a known subcommand prints the error line first and
+// that subcommand's usage block after it, rendered from the same flag table
+// as the help face, so help text and error text cannot drift apart.
+func TestCLIErrorPathPrintsSubUsage(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	_, stderr, code := runCLI(t, dbPath, "list", "--bogus")
+	if code != 1 {
+		t.Errorf("exit code: got %d, want 1", code)
+	}
+	idxErr := strings.Index(stderr, "unknown flag: --bogus")
+	idxUsage := strings.Index(stderr, "usage: labyrinth list")
+	if idxErr < 0 || idxUsage < 0 {
+		t.Fatalf("stderr should carry the error and list's usage: %s", stderr)
+	}
+	if idxErr > idxUsage {
+		t.Errorf("error line should come before the usage block: %s", stderr)
+	}
+	if !strings.Contains(stderr, "flags:") || !strings.Contains(stderr, "-s, --state <state>") {
+		t.Errorf("error path should render list's flag table: %s", stderr)
+	}
+}
+
+// An unknown top-level command keeps today's face: error line plus the full
+// top-level block, since no subcommand usage applies there.
+func TestCLIUnknownCommandKeepsFullUsage(t *testing.T) {
+	_, dbPath, _, _, _ := newTestCLI(t)
+
+	_, stderr, code := runCLI(t, dbPath, "bogus")
+	if code != 1 {
+		t.Errorf("exit code: got %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "unknown command: bogus") {
+		t.Errorf("stderr should name the unknown command: %s", stderr)
+	}
+	if !strings.Contains(stderr, "usage: labyrinth [-v | --version] [-h | --help]") {
+		t.Errorf("unknown command should print the full top-level block: %s", stderr)
+	}
+}
+
 func TestCLIVersion(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 
