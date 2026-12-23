@@ -23,6 +23,7 @@ func printUsageTo(w io.Writer) {
        labyrinth branches [-p <project>]
        labyrinth grade [task...] [-d | --default | -b | --branch <ref>] [--json] [-p <project>]
        labyrinth completions <bash|zsh|fish>
+       labyrinth completions install [bash|zsh|fish]
        labyrinth version
        labyrinth help
 

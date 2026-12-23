@@ -70,6 +70,16 @@ func TestRunCompleteNoArgs(t *testing.T) {
 	}
 }
 
+func TestRunCompleteEmptyCommandWord(t *testing.T) {
+	store, _ := newTestStoreWithTasks(t)
+	defer store.Close()
+
+	got := completionLines(captureComplete(t, store, []string{""}))
+	if !got["init"] || !got["new"] {
+		t.Errorf("empty initial word should offer subcommands, got %v", got)
+	}
+}
+
 func TestRunCompleteSubcommandFlags(t *testing.T) {
 	ctx := context.Background()
 	store, _ := newTestStoreWithTasks(t)
@@ -232,6 +242,19 @@ func TestRunCompleteListStateFlag(t *testing.T) {
 		if !strings.Contains(output, state) {
 			t.Errorf("missing state %q in output", state)
 		}
+	}
+}
+
+func TestRunCompletePartialStateValue(t *testing.T) {
+	store, _ := newTestStoreWithTasks(t)
+	defer store.Close()
+
+	got := completionLines(captureComplete(t, store, []string{"list", "--state", "fil"}))
+	if !got["filed"] || !got["started"] {
+		t.Errorf("partial state should offer state candidates, got %v", got)
+	}
+	if got["--json"] {
+		t.Errorf("partial state should not offer flags, got %v", got)
 	}
 }
 
@@ -413,11 +436,15 @@ func TestRunCompleteGradeTaskRefs(t *testing.T) {
 var effortCandidates = []string{"low", "medium", "high", "sprint-critical"}
 
 func captureComplete(t *testing.T, store *lstore.Store, args []string) string {
+	return captureCompleteForShell(t, store, "bash", args)
+}
+
+func captureCompleteForShell(t *testing.T, store *lstore.Store, shell string, args []string) string {
 	t.Helper()
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err := complete.RunComplete(context.Background(), store, "bash", args)
+	err := complete.RunComplete(context.Background(), store, shell, args)
 	w.Close()
 	os.Stdout = oldStdout
 	var buf bytes.Buffer
@@ -463,6 +490,81 @@ func TestRunCompleteNewEffortCandidates(t *testing.T) {
 	for _, lastArg := range []string{"--effort", "-e"} {
 		output := captureComplete(t, store, []string{"new", "-p", "proj-a", lastArg})
 		assertEffortCandidates(t, output)
+	}
+}
+
+func TestRunCompletePartialFlagValues(t *testing.T) {
+	store, _ := newTestStoreWithTasks(t)
+	defer store.Close()
+
+	for _, args := range [][]string{
+		{"new", "-p", "proj"},
+		{"new", "--project", ""},
+	} {
+		got := completionLines(captureComplete(t, store, args))
+		for _, project := range []string{"proj-a", "proj-b"} {
+			if !got[project] {
+				t.Errorf("%v should offer project %q, got %v", args, project, got)
+			}
+		}
+		if got["--brief"] {
+			t.Errorf("%v should offer project names, not flags: %v", args, got)
+		}
+	}
+
+	assertEffortCandidates(t, captureComplete(t, store, []string{"new", "-p", "proj-a", "--effort", "h"}))
+	got := completionLines(captureComplete(t, store, []string{"new", "--effort", ""}))
+	for _, effort := range []string{"low", "medium", "high"} {
+		if !got[effort] {
+			t.Errorf("effort completion without a project should include builtin %q: %v", effort, got)
+		}
+	}
+	if got["sprint-critical"] || len(got) != 3 {
+		t.Errorf("effort completion without a project should not leak custom project values: %v", got)
+	}
+}
+
+func TestRunCompleteCursorProjectValue(t *testing.T) {
+	store, _ := newTestStoreWithTasks(t)
+	defer store.Close()
+
+	got := completionLines(captureComplete(t, store, []string{"--cursor", "proj-a", "--", "show", "-p"}))
+	if !got["proj-a"] || !got["proj-b"] || got["task-alpha"] {
+		t.Errorf("cursor on project value should offer projects, got %v", got)
+	}
+}
+
+func TestRunCompleteCursorSeparatesPrefixAcrossShells(t *testing.T) {
+	store, _ := newTestStoreWithTasks(t)
+	defer store.Close()
+
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		for _, tc := range []struct {
+			name, prefix string
+			prior        []string
+			want, avoid  []string
+		}{
+			{"project flag", "-p", []string{"new"}, []string{"--project", "--effort"}, []string{"proj-a"}},
+			{"project value", "", []string{"new", "-p"}, []string{"proj-a", "proj-b"}, []string{"--effort"}},
+			{"effort flag", "--effort", []string{"new"}, []string{"--effort", "--brief"}, []string{"low", "medium", "high"}},
+			{"effort value without project", "h", []string{"new", "--effort"}, []string{"low", "medium", "high"}, []string{"sprint-critical", "proj-a", "--brief"}},
+			{"effort value with project", "h", []string{"new", "-p", "proj-a", "--effort"}, []string{"low", "medium", "high", "sprint-critical"}, []string{"proj-b", "--brief"}},
+		} {
+			t.Run(shell+"/"+tc.name, func(t *testing.T) {
+				args := append([]string{"--cursor", tc.prefix, "--"}, tc.prior...)
+				got := completionLines(captureCompleteForShell(t, store, shell, args))
+				for _, candidate := range tc.want {
+					if !got[candidate] {
+						t.Errorf("missing candidate %q: %v", candidate, got)
+					}
+				}
+				for _, candidate := range tc.avoid {
+					if got[candidate] {
+						t.Errorf("unexpected candidate %q: %v", candidate, got)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -569,8 +671,53 @@ func TestRunCompletionsBash(t *testing.T) {
 	if !strings.Contains(output, `"${COMP_WORDS[0]}"`) {
 		t.Errorf("COMP_WORDS[0] should be quoted in bash glue: %s", output)
 	}
+	if !strings.Contains(output, "compgen -W") {
+		t.Errorf("bash glue should filter candidates by the current word: %s", output)
+	}
+	if !strings.Contains(output, `local IFS=$'\n'`) {
+		t.Errorf("bash glue should split candidates only on newlines: %s", output)
+	}
+	if !strings.Contains(output, `__complete bash --cursor "$cur" --`) {
+		t.Errorf("bash glue should pass current prefix separately from prior args: %s", output)
+	}
+	if !strings.Contains(output, `COMP_WORDS[@]:1:COMP_CWORD-1`) {
+		t.Errorf("bash glue should exclude the current word from prior args: %s", output)
+	}
 	if len(output) == 0 {
 		t.Error("bash completion should not be empty")
+	}
+}
+
+func TestBashCompletionPreservesSpaceCandidates(t *testing.T) {
+	oldStdout := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	err := complete.RunCompletions("bash")
+	w.Close()
+	os.Stdout = oldStdout
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, r)
+	if err != nil {
+		t.Fatalf("RunCompletions: %v", err)
+	}
+
+	script := buf.String() + `
+labyrinth() {
+    printf 'my project\nother\n'
+}
+COMP_WORDS=(labyrinth my)
+COMP_CWORD=1
+_labyrinth_complete
+printf '%s\n' "${COMPREPLY[@]}"
+`
+	cmd := exec.Command("bash")
+	cmd.Stdin = strings.NewReader(script)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run bash completion: %v: %s", err, output)
+	}
+	if string(output) != "my project\n" {
+		t.Errorf("candidate with a space was split: %q", output)
 	}
 }
 
@@ -595,8 +742,61 @@ func TestRunCompletionsZsh(t *testing.T) {
 	if !strings.Contains(output, "compadd") {
 		t.Errorf("missing compadd")
 	}
+	if !strings.Contains(output, `__complete zsh --cursor "$PREFIX" --`) {
+		t.Errorf("zsh glue should pass current prefix separately from prior args: %s", output)
+	}
+	if !strings.Contains(output, `words[2,$((CURRENT - 1))]`) {
+		t.Errorf("zsh glue should exclude the current word from prior args: %s", output)
+	}
 	if len(output) == 0 {
 		t.Error("zsh completion should not be empty")
+	}
+}
+
+func TestZshCompletionPreservesArgumentBoundaries(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh is not installed")
+	}
+
+	oldStdout := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	err = complete.RunCompletions("zsh")
+	w.Close()
+	os.Stdout = oldStdout
+	var body bytes.Buffer
+	_, _ = io.Copy(&body, r)
+	if err != nil {
+		t.Fatalf("RunCompletions: %v", err)
+	}
+
+	script := `autoload -Uz compinit
+compinit -u
+` + body.String() + `
+labyrinth() {
+    if [[ "$6" == new && "$7" == --effort ]]; then
+        print -rl -- low medium high
+    else
+        print -rl -- invalid-arguments
+    fi
+}
+compadd() {
+    print -rl -- "${(@)response}"
+}
+words=(labyrinth new --effort h)
+CURRENT=4
+PREFIX=h
+_labyrinth_complete
+`
+	cmd := exec.Command(zsh, "-f")
+	cmd.Stdin = strings.NewReader(script)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run Zsh completion: %v: %s", err, output)
+	}
+	if got, want := strings.TrimSpace(string(output)), "low\nmedium\nhigh"; got != want {
+		t.Errorf("Zsh should pass each prior word separately; got %q, want %q", got, want)
 	}
 }
 
@@ -627,6 +827,12 @@ func TestRunCompletionsFish(t *testing.T) {
 	if !strings.Contains(output, "$tokens[2..-1]") {
 		t.Errorf("fish glue should strip the command token ($tokens[2..-1]): %s", output)
 	}
+	if !strings.Contains(output, `__complete fish --cursor "$current" --`) {
+		t.Errorf("fish glue should pass current prefix separately from prior args: %s", output)
+	}
+	if !strings.Contains(output, "commandline -cx") || !strings.Contains(output, "commandline -ct") {
+		t.Errorf("fish glue should read prior tokens and current token separately: %s", output)
+	}
 	if strings.Contains(output, "labyrinth __complete") {
 		t.Errorf("fish glue should not hardcode the labyrinth name: %s", output)
 	}
@@ -642,6 +848,67 @@ func TestRunCompletionsUnknownShell(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unsupported shell") {
 		t.Errorf("wrong error: %v", err)
+	}
+}
+
+func TestInstallCompletions(t *testing.T) {
+	for _, tc := range []struct {
+		shell, relativePath, marker, profile, profileMarker string
+	}{
+		{"bash", ".local/share/bash-completion/completions/labyrinth", "complete -F _labyrinth_complete", ".bashrc", `. "$HOME/.local/share/bash-completion/completions/labyrinth"`},
+		{"zsh", ".local/share/zsh/site-functions/_labyrinth", "#compdef labyrinth", ".zshrc", "autoload -Uz compinit"},
+		{"fish", ".config/fish/completions/labyrinth.fish", "complete -c labyrinth", "", ""},
+	} {
+		t.Run(tc.shell, func(t *testing.T) {
+			home := t.TempDir()
+			if tc.profile != "" {
+				if err := os.WriteFile(filepath.Join(home, tc.profile), []byte("existing shell config\n"), 0o644); err != nil {
+					t.Fatalf("create profile: %v", err)
+				}
+			}
+			if err := complete.InstallCompletions(tc.shell, home); err != nil {
+				t.Fatalf("InstallCompletions: %v", err)
+			}
+			path := filepath.Join(home, tc.relativePath)
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read completion: %v", err)
+			}
+			if !strings.Contains(string(got), tc.marker) {
+				t.Errorf("completion is missing %q:\n%s", tc.marker, got)
+			}
+			if tc.profile == "" {
+				return
+			}
+			profile := filepath.Join(home, tc.profile)
+			before, err := os.ReadFile(profile)
+			if err != nil {
+				t.Fatalf("read profile: %v", err)
+			}
+			if !strings.Contains(string(before), tc.profileMarker) {
+				t.Errorf("profile is missing %q: %s", tc.profileMarker, before)
+			}
+			if !strings.HasPrefix(string(before), "existing shell config\n") {
+				t.Errorf("existing profile content was not preserved: %s", before)
+			}
+			if err := complete.InstallCompletions(tc.shell, home); err != nil {
+				t.Fatalf("reinstall: %v", err)
+			}
+			after, err := os.ReadFile(profile)
+			if err != nil {
+				t.Fatalf("read profile after reinstall: %v", err)
+			}
+			if string(after) != string(before) {
+				t.Errorf("reinstall changed profile:\nbefore: %q\nafter: %q", before, after)
+			}
+		})
+	}
+
+	if err := complete.InstallCompletions("unknown", t.TempDir()); err == nil {
+		t.Fatal("expected unsupported shell error")
+	}
+	if err := complete.InstallCompletions("bash", ""); err == nil {
+		t.Fatal("expected missing home error")
 	}
 }
 

@@ -3,6 +3,7 @@ package complete
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -12,9 +13,14 @@ import (
 
 const (
 	completionBash = `_labyrinth_complete() {
-    local IFS=$'\n'
-    local candidates=($("${COMP_WORDS[0]}" __complete bash "${COMP_WORDS[@]:1}"))
-    COMPREPLY=("${candidates[@]}")
+	    local IFS=$'\n'
+    local cur="${COMP_WORDS[COMP_CWORD]}"
+	    local -a prior candidates
+	    if (( COMP_CWORD > 1 )); then
+	        prior=("${COMP_WORDS[@]:1:COMP_CWORD-1}")
+	    fi
+	    mapfile -t candidates < <("${COMP_WORDS[0]}" __complete bash --cursor "$cur" -- "${prior[@]}")
+    mapfile -t COMPREPLY < <(compgen -W "$(printf '%s\n' "${candidates[@]}")" -- "$cur")
 }
 complete -F _labyrinth_complete labyrinth
 `
@@ -23,8 +29,12 @@ complete -F _labyrinth_complete labyrinth
 _labyrinth_complete() {
     local -a candidates
     local -a completions
+    local -a prior
     local -a response
-    response=("${(@f)$($words[1] __complete zsh "${words[@]:1}")}")
+    if (( CURRENT > 2 )); then
+        prior=("${(@)words[2,$((CURRENT - 1))]}")
+    fi
+    response=("${(@f)$($words[1] __complete zsh --cursor "$PREFIX" -- "${(@)prior}")}")
     for key in "${response[@]}"; do
         candidates+=("$key")
     done
@@ -34,8 +44,16 @@ compdef _labyrinth_complete labyrinth
 `
 
 	completionFish = `function __labyrinth_complete
-    set -l tokens (commandline -opc)
-    set -l completions ($tokens[1] __complete fish $tokens[2..-1])
+	    set -l tokens (commandline -cx)
+	    set -l current (commandline -ct)
+	    if test (count $current) -eq 0
+	        set current ""
+	    end
+	    set -l prior
+	    if test (count $tokens) -gt 1
+	        set prior $tokens[2..-1]
+	    end
+	    set -l completions ($tokens[1] __complete fish --cursor "$current" -- $prior)
     for completion in $completions
         echo $completion
     end
@@ -47,19 +65,110 @@ complete -c labyrinth -f -a '(__labyrinth_complete)'
 func RunCompletions(shell string) error {
 	switch shell {
 	case "bash":
-		fmt.Print(completionBash)
+		_, _ = os.Stdout.Write([]byte(completionBash))
 	case "zsh":
-		fmt.Print(completionZsh)
+		_, _ = os.Stdout.Write([]byte(completionZsh))
 	case "fish":
-		fmt.Print(completionFish)
+		_, _ = os.Stdout.Write([]byte(completionFish))
 	default:
 		return fmt.Errorf("unsupported shell: %s", shell)
 	}
 	return nil
 }
 
+func InstallCompletions(shell, home string) error {
+	if home == "" {
+		return fmt.Errorf("cannot determine user home")
+	}
+	var dir, name, script string
+	switch shell {
+	case "bash":
+		dir, name, script = filepath.Join(home, ".local/share/bash-completion/completions"), "labyrinth", completionBash
+	case "zsh":
+		dir, name, script = filepath.Join(home, ".local/share/zsh/site-functions"), "_labyrinth", completionZsh
+	case "fish":
+		dir, name, script = filepath.Join(home, ".config/fish/completions"), "labyrinth.fish", completionFish
+	default:
+		return fmt.Errorf("unsupported shell: %s", shell)
+	}
+	if err := installFile(filepath.Join(dir, name), script); err != nil {
+		return err
+	}
+	switch shell {
+	case "bash":
+		return appendOnce(filepath.Join(home, ".bashrc"), `if [ -f "$HOME/.local/share/bash-completion/completions/labyrinth" ]; then
+    . "$HOME/.local/share/bash-completion/completions/labyrinth"
+fi
+`)
+	case "zsh":
+		return appendOnce(filepath.Join(home, ".zshrc"), `if ! command -v compdef >/dev/null 2>&1; then
+    autoload -Uz compinit && compinit
+fi
+if [ -r "$HOME/.local/share/zsh/site-functions/_labyrinth" ]; then
+    source "$HOME/.local/share/zsh/site-functions/_labyrinth"
+fi
+`)
+	}
+	return nil
+}
+
+func installFile(path, content string) error {
+	if existing, err := os.ReadFile(path); err == nil && string(existing) == content {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(content), 0o644)
+}
+
+func appendOnce(path, content string) error {
+	existing, err := os.ReadFile(path)
+	if err == nil && strings.Contains(string(existing), content) {
+		return nil
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if len(existing) > 0 && existing[len(existing)-1] != '\n' {
+		if _, err := f.WriteString("\n"); err != nil {
+			return err
+		}
+	}
+	_, err = f.WriteString(content)
+	return err
+}
+
 func RunComplete(ctx context.Context, st *store.Store, shell string, args []string) error {
-	if len(args) == 0 {
+	cursor := false
+	current := ""
+	if len(args) > 0 && args[0] == "--cursor" {
+		if len(args) < 3 || args[2] != "--" {
+			return fmt.Errorf("invalid completion cursor arguments")
+		}
+		cursor = true
+		current = args[1]
+		args = args[3:]
+	}
+	if cursor && len(args) == 0 {
+		if strings.HasPrefix(current, "-") {
+			for _, f := range []string{"-v", "--version", "-h", "--help"} {
+				fmt.Println(f)
+			}
+		} else {
+			printSubcommands()
+		}
+		return nil
+	}
+	if len(args) == 0 || args[0] == "" {
 		printSubcommands()
 		return nil
 	}
@@ -73,12 +182,19 @@ func RunComplete(ctx context.Context, st *store.Store, shell string, args []stri
 	subcmd := args[0]
 	subcmdArgs := args[1:]
 	lastArg := ""
-	if len(subcmdArgs) > 0 {
+	if cursor {
+		lastArg = current
+	} else if len(subcmdArgs) > 0 {
 		lastArg = subcmdArgs[len(subcmdArgs)-1]
 	}
 
-	if lastArg == "-p" || lastArg == "--project" {
+	if projectFlagAtCursor(st, subcmdArgs, cursor) {
 		printProjectNames(st)
+		return nil
+	}
+
+	if (subcmd == "new" || subcmd == "set") && valueFlagPending(subcmdArgs, cursor, "-e", "--effort") {
+		printEfforts(st, getProjectFromArgs(subcmdArgs))
 		return nil
 	}
 
@@ -86,13 +202,9 @@ func RunComplete(ctx context.Context, st *store.Store, shell string, args []stri
 	case "init", "projects", "completions", "version", "help":
 		printFlags(subcmd)
 	case "new":
-		if lastArg == "-e" || lastArg == "--effort" {
-			printEfforts(st, getProjectFromArgs(subcmdArgs))
-		} else {
-			printFlags(subcmd)
-		}
+		printFlags(subcmd)
 	case "list":
-		if lastArg == "-s" || lastArg == "--state" {
+		if valueFlagPending(subcmdArgs, cursor, "-s", "--state") {
 			printStates()
 		} else {
 			printFlags(subcmd)
@@ -106,9 +218,7 @@ func RunComplete(ctx context.Context, st *store.Store, shell string, args []stri
 			printFlags(subcmd)
 		}
 	case "set":
-		if lastArg == "-e" || lastArg == "--effort" {
-			printEfforts(st, getProjectFromArgs(subcmdArgs))
-		} else if strings.HasPrefix(lastArg, "-") {
+		if strings.HasPrefix(lastArg, "-") {
 			printFlags(subcmd)
 		} else if positionalCount(subcmdArgs, []string{"-p", "--project", "--title", "--brief", "-e", "--effort"}) == 0 {
 			printTaskRefs(st, getProjectFromArgs(subcmdArgs))
@@ -154,7 +264,7 @@ func RunComplete(ctx context.Context, st *store.Store, shell string, args []stri
 	case "branches":
 		printFlags(subcmd)
 	case "grade":
-		if lastArg == "-b" || lastArg == "--branch" {
+		if valueFlagPending(subcmdArgs, cursor, "-b", "--branch") {
 			printBranches(ctx, st, getProjectFromArgs(subcmdArgs))
 		} else if strings.HasPrefix(lastArg, "-") {
 			printFlags(subcmd)
@@ -165,6 +275,50 @@ func RunComplete(ctx context.Context, st *store.Store, shell string, args []stri
 		printSubcommands()
 	}
 	return nil
+}
+
+func valueFlagAtCursor(args []string, flags ...string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	for _, flag := range flags {
+		if args[len(args)-1] == flag || len(args) > 1 && args[len(args)-2] == flag {
+			return true
+		}
+	}
+	return false
+}
+
+func projectFlagAtCursor(st *store.Store, args []string, cursor bool) bool {
+	if cursor {
+		return valueFlagPending(args, true, "-p", "--project")
+	}
+	if len(args) > 1 && (args[len(args)-2] == "-p" || args[len(args)-2] == "--project") && args[len(args)-1] != "" {
+		projects, err := st.ListProjects()
+		if err == nil {
+			for _, p := range projects {
+				if p.Name == args[len(args)-1] {
+					return false
+				}
+			}
+		}
+	}
+	return valueFlagAtCursor(args, "-p", "--project")
+}
+
+func valueFlagPending(args []string, cursor bool, flags ...string) bool {
+	if !cursor {
+		return valueFlagAtCursor(args, flags...)
+	}
+	if len(args) == 0 {
+		return false
+	}
+	for _, flag := range flags {
+		if args[len(args)-1] == flag {
+			return true
+		}
+	}
+	return false
 }
 
 func positionalCount(args []string, valueFlags []string) int {
@@ -265,23 +419,22 @@ func printProjectNames(st *store.Store) {
 
 func printEfforts(st *store.Store, project string) {
 	project = resolveProjectForCompletion(st, project)
-	if project == "" {
-		return
-	}
 	builtin := make(map[string]bool, len(store.EffortLevels))
 	for _, l := range store.EffortLevels {
 		fmt.Println(l)
 		builtin[l] = true
+	}
+	if project == "" {
+		return
 	}
 	efforts, err := st.GetDistinctEfforts(project)
 	if err != nil {
 		return
 	}
 	for _, e := range efforts {
-		if builtin[e] {
-			continue
+		if !builtin[e] {
+			fmt.Println(e)
 		}
-		fmt.Println(e)
 	}
 }
 

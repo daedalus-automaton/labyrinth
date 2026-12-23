@@ -42,7 +42,8 @@ Tasks live in one local store (config `db_path`, default `~/.local/share/labyrin
 | `labyrinth prune [<task>...] [-p <project>]` | with task refs, trims `full_desc` on those tasks regardless of state (requested only); with no refs, runs the retention sweep manually. |
 | `labyrinth branches [-p <project>]` | lists the project repo's local branches with their bound task, if any — unbound branches are the dangling work. |
 | `labyrinth grade [task...] [-d \| --default \| -b \| --branch <ref>] [--json] [-p <project>]` | verifies tasks in `filed`/`started`/`implemented` state that have a resolvable branch; closed states and `failed` are never re-graded. Git inspection runs against the project's registered repo, so `-p <project>` works from anywhere. On verified merge it sets `status = merged` and stamps `changed_status_at`. Unverifiable (pruned tip) tasks are reported and left untouched — never auto-merged. `-d` auto-detects the default branch as both targets; `-b` names both; mutually exclusive. |
-| `labyrinth completions <bash\|zsh\|fish>` | emits the completion script for that shell (source it in the shell rc); the hidden `__complete <shell> <args…>` subcommand is the internal protocol those scripts call back into and is not part of the public face. Both open the store read-only and skip the retention sweep. |
+| `labyrinth completions <bash\|zsh\|fish>` | emits the completion script for that shell. The hidden `__complete <shell> <args…>` protocol opens the store read-only and skips the retention sweep. |
+| `labyrinth completions install [bash\|zsh\|fish]` | installs completion for the current user; if no shell is specified, uses `$SHELL`. |
 | `labyrinth version` | prints the version and exits; `-v`/`--version` also work — a position-0 `-v` short-circuits before subcommand parsing. |
 | `labyrinth help` | prints the help text; `-h`/`--help` also work. |
 
@@ -79,6 +80,8 @@ Targets: default baseline `master`, integration `develop` falling back to baseli
 ## Build & release
 
 - Version wiring: `make build` stamps the version with the most recent git tag; a plain `go build`/`go install` (no tags) reports `(devel)`.
-- `make install` installs from the repo root; releases are git tags (`vX.Y.Z`) — the next `make build`/`make install` picks the newest tag up.
+- `make install` installs from the repo root and installs completion when `$SHELL` identifies bash, zsh, or fish; restart the shell to load it. Bash and zsh setup adds a small source block to the user's rc file; fish uses its native user completion directory. There is no distro/package-manager metadata in this repository, so system-wide package integration is left to downstream packagers.
+- Standalone `go install` installs completion automatically on the first interactive, user-facing command when `$SHELL` identifies a supported shell; help, version, completion scripts, and piped invocations do not trigger installation. No external completion runtime dependency is required.
+- Releases are git tags (`vX.Y.Z`) — the next `make build`/`make install` picks the newest tag up.
 - `make test` runs the full test suite uncached, with the race detector enabled.
 - `-v`/`version` output: the stamped version, or `(devel)`.
