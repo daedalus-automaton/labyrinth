@@ -349,7 +349,7 @@ func (s *Store) ListTasks(project, stateFilter string) ([]*Task, error) {
 		query += ` AND status = ?`
 		args = append(args, stateFilter)
 	}
-	query += ` ORDER BY changed_status_at ASC, id ASC`
+	query += ` ORDER BY CASE status WHEN 'implemented' THEN 1 WHEN 'merged' THEN 2 WHEN 'filed' THEN 3 ELSE 0 END ASC, changed_status_at ASC, id ASC`
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err

@@ -29,7 +29,7 @@ func TestRenderListTable(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	render.RenderListTable(tasks, &buf, false)
+	render.RenderListTable(tasks, &buf, false, false)
 	output := buf.String()
 
 	lines := strings.Split(strings.TrimSpace(output), "\n")
@@ -52,6 +52,8 @@ func TestRenderListTable(t *testing.T) {
 	}
 }
 
+// BRANCH and COMMIT render only behind the gated arg: with showBranch the
+// table carries both columns (short hash, "-" when unset).
 func TestRenderListTableBranchCommitColumns(t *testing.T) {
 	fullHash := "48d0246abcdef0123456789abcdef0123456789a"
 	tasks := []*store.Task{
@@ -60,7 +62,7 @@ func TestRenderListTableBranchCommitColumns(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	render.RenderListTable(tasks, &buf, false)
+	render.RenderListTable(tasks, &buf, false, true)
 	output := buf.String()
 
 	lines := strings.Split(strings.TrimSpace(output), "\n")
@@ -102,6 +104,40 @@ func TestRenderListTableBranchCommitColumns(t *testing.T) {
 	}
 }
 
+// The default list face keeps its pre-branch column set: BRANCH and COMMIT
+// appear only behind the gated arg, even for tasks carrying branch and hash
+// values.
+func TestRenderListTableDefaultOmitsBranchCommit(t *testing.T) {
+	fullHash := "48d0246abcdef0123456789abcdef0123456789a"
+	tasks := []*store.Task{
+		{ID: 1, Status: "implemented", Slug: "bound-task", Branch: "feature/bound", CommitHash: fullHash, ChangedStatusAt: time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local).Unix()},
+		{ID: 2, Status: "filed", Slug: "bare-task", ChangedStatusAt: time.Date(2026, 1, 2, 11, 0, 0, 0, time.Local).Unix()},
+	}
+
+	var buf bytes.Buffer
+	render.RenderListTable(tasks, &buf, false, false)
+	output := buf.String()
+
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	header := lines[0]
+	for _, col := range []string{"ID", "STATUS", "EFFORT", "SLUG", "CHANGED"} {
+		if !strings.Contains(header, col) {
+			t.Errorf("default header missing %q: %s", col, header)
+		}
+	}
+	if strings.Contains(header, "BRANCH") || strings.Contains(header, "COMMIT") {
+		t.Errorf("default header must not carry BRANCH/COMMIT without the gated arg: %s", header)
+	}
+	if strings.Contains(output, "feature/bound") || strings.Contains(output, fullHash[:7]) {
+		t.Errorf("default table must not render branch or commit values: %s", output)
+	}
+	for _, line := range lines {
+		if n := strings.Count(line, "│"); n != 4 {
+			t.Errorf("default row should have 5 columns, got %d separators: %s", n, line)
+		}
+	}
+}
+
 func TestRenderListTableNonTerminalWriterUncapped(t *testing.T) {
 	longEffort := strings.Repeat("very-long-effort-value/", 5)
 	tasks := []*store.Task{
@@ -109,7 +145,7 @@ func TestRenderListTableNonTerminalWriterUncapped(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	render.RenderListTable(tasks, &buf, true)
+	render.RenderListTable(tasks, &buf, true, false)
 	output := buf.String()
 
 	if strings.Contains(output, "…") {
@@ -259,10 +295,10 @@ func TestRenderGrade(t *testing.T) {
 
 func TestToJSONList(t *testing.T) {
 	tasks := []*store.Task{
-		{ID: 1, UUID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", Project: "testproj", Slug: "task-one", Title: "Task One", Brief: "Brief", FullDesc: "Desc", Status: "filed", Branch: "", DateFiled: 1000, ChangedStatusAt: 2000, Effort: "high"},
+		{ID: 1, UUID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", Project: "testproj", Slug: "task-one", Title: "Task One", Brief: "Brief", FullDesc: "Desc", Status: "filed", Branch: "", CommitHash: "48d0246abcdef0123456789abcdef0123456789a", DateFiled: 1000, ChangedStatusAt: 2000, Effort: "high"},
 	}
 
-	data, err := render.ToJSONList(tasks)
+	data, err := render.ToJSONList(tasks, false)
 	if err != nil {
 		t.Fatalf("ToJSONList: %v", err)
 	}
@@ -289,6 +325,12 @@ func TestToJSONList(t *testing.T) {
 	}
 	if _, ok := result[0]["group_path"]; ok {
 		t.Errorf("group_path should not appear in json output: %v", result[0])
+	}
+	if _, ok := result[0]["commit_hash"]; ok {
+		t.Errorf("commit_hash is gated behind -b and must not appear in default list json: %v", result[0])
+	}
+	if _, ok := result[0]["branch"]; !ok {
+		t.Errorf("branch belongs to the default list json: %v", result[0])
 	}
 }
 
@@ -374,7 +416,7 @@ func TestToJSONCommitHash(t *testing.T) {
 		{ID: 2, UUID: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff", Project: "testproj", Slug: "bare-task", Title: "Bare Task", Brief: "Brief", FullDesc: "Desc", Status: "filed", DateFiled: 1000, ChangedStatusAt: 2000},
 	}
 
-	listData, err := render.ToJSONList(tasks)
+	listData, err := render.ToJSONList(tasks, true)
 	if err != nil {
 		t.Fatalf("ToJSONList: %v", err)
 	}

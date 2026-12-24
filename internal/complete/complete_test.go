@@ -245,6 +245,21 @@ func TestRunCompleteListStateFlag(t *testing.T) {
 	}
 }
 
+// The hide flag's value position offers the same nine states as -s.
+func TestRunCompleteListHideFlagOffersStates(t *testing.T) {
+	store, _ := newTestStoreWithTasks(t)
+	defer store.Close()
+
+	output := captureComplete(t, store, []string{"list", "-h"})
+
+	expectedStates := []string{"filed", "started", "implemented", "merged", "indexed", "deleted", "deferred", "failed", "undefined"}
+	for _, state := range expectedStates {
+		if !strings.Contains(output, state) {
+			t.Errorf("missing state %q in output for 'list -h': %s", state, output)
+		}
+	}
+}
+
 func TestRunCompletePartialStateValue(t *testing.T) {
 	store, _ := newTestStoreWithTasks(t)
 	defer store.Close()

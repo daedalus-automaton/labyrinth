@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 
 	"github.com/daedalus-garage/labyrinth/internal/complete"
 	"github.com/daedalus-garage/labyrinth/internal/config"
@@ -97,6 +98,15 @@ func Run(opts RunOptions) int {
 	subcmd := args[0]
 	if subcmd == "help" {
 		printUsageTo(stdout)
+		return 0
+	}
+	// Per-command --help: known subcommands answer with their own usage block
+	// on stdout, exit 0, before any config/store work or flag/argument
+	// validation. The long form only — no -h alias below the top level, so
+	// e.g. list's -h keeps meaning --hide. version, help and the hidden
+	// __complete probe keep their existing faces.
+	if _, ok := subUsageTable[subcmd]; ok && slices.Contains(args[1:], "--help") {
+		printSubUsage(stdout, subcmd)
 		return 0
 	}
 	if subcmd == "version" {
@@ -197,6 +207,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		if len(subArgs) < 1 {
@@ -214,17 +225,22 @@ func Run(opts RunOptions) int {
 		return cmdNew(ctx, st, subArgs[0], brief, desc, effort, project, stdout, stderr)
 	case "list":
 		var project, state string
-		var jsonOut bool
+		var jsonOut, branches, all bool
+		var hide []string
 		_, err := parseArgs(args[1:], []flagDef{
 			{name: "project", short: "p", value: &project, usage: "project name"},
 			{name: "state", short: "s", value: &state, usage: "state filter"},
 			{name: "json", short: "", value: &jsonOut, usage: "JSON output", isBool: true},
+			{name: "branches", short: "b", value: &branches, usage: "show BRANCH and COMMIT columns", isBool: true},
+			{name: "all", short: "a", value: &all, usage: "include hidden statuses", isBool: true},
+			{name: "hide", short: "h", value: &hide, usage: "statuses to hide (repeatable, comma-separated)", isMulti: true},
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
-		return cmdList(ctx, st, project, state, jsonOut, stdout, stderr)
+		return cmdList(ctx, st, project, state, jsonOut, branches, all, hide, stdout, stderr)
 	case "projects":
 		var jsonOut bool
 		_, err := parseArgs(args[1:], []flagDef{
@@ -232,6 +248,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		return cmdProjects(ctx, st, jsonOut, stdout, stderr)
@@ -244,6 +261,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		if len(subArgs) < 1 {
@@ -261,6 +279,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		if len(subArgs) < 1 {
@@ -275,6 +294,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		if len(subArgs) < 1 {
@@ -289,6 +309,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		if len(subArgs) < 2 {
@@ -304,6 +325,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		if len(subArgs) < 2 {
@@ -318,6 +340,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		if len(subArgs) < 1 {
@@ -332,6 +355,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		if len(subArgs) < 1 {
@@ -346,6 +370,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		if len(subArgs) < 1 {
@@ -360,6 +385,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		return cmdPrune(ctx, st, subArgs, project, stderr)
@@ -370,6 +396,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		return cmdBranches(ctx, st, project, stdout, stderr)
@@ -384,6 +411,7 @@ func Run(opts RunOptions) int {
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
+			printSubUsage(stderr, subcmd)
 			return 1
 		}
 		if useDefault && branch != "" {
