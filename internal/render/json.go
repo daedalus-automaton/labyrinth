@@ -21,6 +21,7 @@ type JSONTask struct {
 	DateFiled       int64   `json:"date_filed"`
 	ChangedStatusAt int64   `json:"changed_status_at"`
 	Effort          string  `json:"effort"`
+	Priority        string  `json:"priority"`
 }
 
 func ToJSONList(tasks []*store.Task, showCommit bool) ([]byte, error) {
@@ -39,6 +40,7 @@ func ToJSONList(tasks []*store.Task, showCommit bool) ([]byte, error) {
 			DateFiled:       t.DateFiled,
 			ChangedStatusAt: t.ChangedStatusAt,
 			Effort:          t.EffectiveEffort(),
+			Priority:        t.EffectivePriority(),
 		}
 		if showCommit {
 			jt.CommitHash = &t.CommitHash
@@ -83,6 +85,7 @@ func ToJSONShow(task *store.Task) ([]byte, error) {
 		DateFiled:       task.DateFiled,
 		ChangedStatusAt: task.ChangedStatusAt,
 		Effort:          task.EffectiveEffort(),
+		Priority:        task.EffectivePriority(),
 	}, "", "  ")
 }
 

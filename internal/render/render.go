@@ -150,6 +150,7 @@ func RenderListTable(tasks []*store.Task, out io.Writer, isTTY bool, showBranch 
 		{Header: "ID", Flex: false},
 		{Header: "STATUS", Flex: false},
 		{Header: "EFFORT", Flex: true},
+		{Header: "PRIORITY", Flex: false},
 		{Header: "SLUG", Flex: true},
 		{Header: "CHANGED", Flex: false},
 	}
@@ -166,11 +167,12 @@ func RenderListTable(tasks []*store.Task, out io.Writer, isTTY bool, showBranch 
 		cols[0].Values[i] = fmt.Sprintf("%d", t.ID)
 		cols[1].Values[i] = t.Status
 		cols[2].Values[i] = singleLine(t.EffectiveEffort())
-		cols[3].Values[i] = t.Slug
-		cols[4].Values[i] = FormatTime(t.ChangedStatusAt)
+		cols[3].Values[i] = singleLine(t.EffectivePriority())
+		cols[4].Values[i] = t.Slug
+		cols[5].Values[i] = FormatTime(t.ChangedStatusAt)
 		if showBranch {
-			cols[5].Values[i] = orDash(t.Branch)
-			cols[6].Values[i] = orDash(shortHash(t.CommitHash))
+			cols[6].Values[i] = orDash(t.Branch)
+			cols[7].Values[i] = orDash(shortHash(t.CommitHash))
 		}
 	}
 	RenderTable(cols, out, isTTY)
@@ -228,6 +230,7 @@ func RenderShow(task *store.Task, out io.Writer) {
 		{"date_filed", FormatTime(task.DateFiled)},
 		{"changed_status_at", FormatTime(task.ChangedStatusAt)},
 		{"effort", task.EffectiveEffort()},
+		{"priority", task.EffectivePriority()},
 	}
 	maxKey := 0
 	for _, f := range fields {

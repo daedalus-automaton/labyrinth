@@ -198,12 +198,13 @@ func Run(opts RunOptions) int {
 	case "init":
 		return cmdInit(ctx, st, stdout, stderr)
 	case "new":
-		var brief, desc, project, effort string
+		var brief, desc, project, effort, priority string
 		subArgs, err := parseArgs(args[1:], []flagDef{
 			{name: "brief", short: "", value: &brief, usage: "brief description"},
 			{name: "desc", short: "", value: &desc, usage: "full description"},
 			{name: "project", short: "p", value: &project, usage: "project name"},
 			{name: "effort", short: "e", value: &effort, usage: "effort level (low|medium|high or custom)"},
+			{name: "priority", short: "", value: &priority, usage: "priority level (low|medium|high or custom)"},
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
@@ -211,7 +212,7 @@ func Run(opts RunOptions) int {
 			return 1
 		}
 		if len(subArgs) < 1 {
-			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--effort <level>]")
+			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--effort <level>] [--priority <level>]")
 			return 1
 		}
 		if brief == "" {
@@ -222,14 +223,16 @@ func Run(opts RunOptions) int {
 			fmt.Fprintln(stderr, "labyrinth: --desc is required")
 			return 1
 		}
-		return cmdNew(ctx, st, subArgs[0], brief, desc, effort, project, stdout, stderr)
+		return cmdNew(ctx, st, subArgs[0], brief, desc, effort, priority, project, stdout, stderr)
 	case "list":
-		var project, state string
-		var jsonOut, branches, all bool
+		var project, state, sortCol string
+		var jsonOut, branches, all, desc bool
 		var hide []string
 		_, err := parseArgs(args[1:], []flagDef{
 			{name: "project", short: "p", value: &project, usage: "project name"},
 			{name: "state", short: "s", value: &state, usage: "state filter"},
+			{name: "sort", short: "S", value: &sortCol, usage: "sort by column (id, status, effort, priority, slug, changed)"},
+			{name: "desc", short: "", value: &desc, usage: "sort descending", isBool: true},
 			{name: "json", short: "", value: &jsonOut, usage: "JSON output", isBool: true},
 			{name: "branches", short: "b", value: &branches, usage: "show BRANCH and COMMIT columns", isBool: true},
 			{name: "all", short: "a", value: &all, usage: "include hidden statuses", isBool: true},
@@ -240,7 +243,7 @@ func Run(opts RunOptions) int {
 			printSubUsage(stderr, subcmd)
 			return 1
 		}
-		return cmdList(ctx, st, project, state, jsonOut, branches, all, hide, stdout, stderr)
+		return cmdList(ctx, st, project, state, sortCol, desc, jsonOut, branches, all, hide, stdout, stderr)
 	case "projects":
 		var jsonOut bool
 		_, err := parseArgs(args[1:], []flagDef{
@@ -270,12 +273,13 @@ func Run(opts RunOptions) int {
 		}
 		return cmdShow(ctx, st, subArgs[0], project, jsonOut, stdout, stderr)
 	case "set":
-		var project, title, brief, effort string
+		var project, title, brief, effort, priority string
 		subArgs, err := parseArgs(args[1:], []flagDef{
 			{name: "project", short: "p", value: &project, usage: "project name"},
 			{name: "title", short: "", value: &title, usage: "title"},
 			{name: "brief", short: "", value: &brief, usage: "brief description"},
 			{name: "effort", short: "e", value: &effort, usage: "effort level ('-' resets to low)"},
+			{name: "priority", short: "", value: &priority, usage: "priority level ('-' resets to low)"},
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "labyrinth: %v\n", err)
@@ -283,10 +287,10 @@ func Run(opts RunOptions) int {
 			return 1
 		}
 		if len(subArgs) < 1 {
-			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth set <task> [--title <t>] [--brief <b>] [--effort <level>] [-p <project>]")
+			fmt.Fprintln(stderr, "labyrinth: usage: labyrinth set <task> [--title <t>] [--brief <b>] [--effort <level>] [--priority <level>] [-p <project>]")
 			return 1
 		}
-		return cmdSet(ctx, st, subArgs[0], title, brief, effort, project, stderr)
+		return cmdSet(ctx, st, subArgs[0], title, brief, effort, priority, project, stderr)
 	case "edit":
 		var project string
 		subArgs, err := parseArgs(args[1:], []flagDef{
