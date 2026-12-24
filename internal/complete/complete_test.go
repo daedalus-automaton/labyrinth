@@ -28,9 +28,9 @@ func newTestStoreWithTasks(t *testing.T) (*lstore.Store, string) {
 	store.RegisterProject("proj-a", "/path/a")
 	store.RegisterProject("proj-b", "/path/b")
 
-	store.CreateTask("proj-a", "Task Alpha", "Brief", "Desc", "high")
-	store.CreateTask("proj-a", "Task Beta", "Brief", "Desc", "sprint-critical")
-	store.CreateTask("proj-b", "Task Gamma", "Brief", "Desc", "high")
+	store.CreateTask("proj-a", "Task Alpha", "Brief", "Desc", "high", "")
+	store.CreateTask("proj-a", "Task Beta", "Brief", "Desc", "sprint-critical", "")
+	store.CreateTask("proj-b", "Task Gamma", "Brief", "Desc", "high", "")
 
 	return store, dbPath
 }
@@ -99,7 +99,7 @@ func TestRunCompleteSubcommandFlags(t *testing.T) {
 		t.Fatalf("RunComplete: %v", err)
 	}
 
-	expectedFlags := []string{"--brief", "--desc", "-p", "--project", "--effort", "-e"}
+	expectedFlags := []string{"--brief", "--desc", "-p", "--project", "--effort", "-e", "--priority"}
 	for _, flag := range expectedFlags {
 		if !strings.Contains(output, flag) {
 			t.Errorf("missing flag %q in output for 'new'", flag)
@@ -300,7 +300,7 @@ func TestRunCompleteListNoEffortCompletion(t *testing.T) {
 		}
 	}
 	lines := completionLines(output)
-	for _, flag := range []string{"-s", "--state", "-p", "--project", "--json"} {
+	for _, flag := range []string{"-s", "--state", "-p", "--project", "--json", "-S", "--sort", "--desc"} {
 		if !lines[flag] {
 			t.Errorf("list -e should fall back to list flags, missing %q: %s", flag, output)
 		}
@@ -419,7 +419,7 @@ func TestRunCompleteGradeTaskRefs(t *testing.T) {
 	}
 
 	store.RegisterProject("testproj", repoPath)
-	task, _ := store.CreateTask("testproj", "Test Task", "Brief", "Desc", "")
+	task, _ := store.CreateTask("testproj", "Test Task", "Brief", "Desc", "", "")
 
 	oldStdout := os.Stdout
 	r, w, _ := os.Pipe()
@@ -937,7 +937,7 @@ func TestCompletionPathReadOnly(t *testing.T) {
 		t.Fatalf("OpenStore: %v", err)
 	}
 	store.RegisterProject("testproj", "/path")
-	store.CreateTask("testproj", "Task", "Brief", "Desc", "")
+	store.CreateTask("testproj", "Task", "Brief", "Desc", "", "")
 	store.Close()
 
 	originalData, err := os.ReadFile(dbPath)
@@ -997,4 +997,56 @@ func createBranchForComplete(ctx context.Context, repoPath, branchName, startPoi
 		return fmt.Errorf("git branch: %w: %s", err, string(out))
 	}
 	return nil
+}
+
+// A -S/--sort value position on list offers exactly the valid sort columns,
+// not states, projects or flags.
+func TestRunCompleteListSortColumns(t *testing.T) {
+	store, _ := newTestStoreWithTasks(t)
+	defer store.Close()
+
+	for _, lastArg := range []string{"-S", "--sort"} {
+		got := completionLines(captureComplete(t, store, []string{"list", "-p", "proj-a", lastArg}))
+		for _, col := range []string{"id", "status", "effort", "priority", "slug", "changed"} {
+			if !got[col] {
+				t.Errorf("list %s should offer sort column %q: %v", lastArg, col, got)
+			}
+		}
+		if len(got) != 6 {
+			t.Errorf("list %s should offer exactly the six sort columns, got %v", lastArg, got)
+		}
+		if got["filed"] || got["proj-a"] || got["--json"] {
+			t.Errorf("sort completion should not leak states, projects or flags: %v", got)
+		}
+	}
+}
+
+// --priority value completion mirrors --effort: the three built-in levels
+// plus every distinct non-builtin priority stored in the project.
+func TestRunCompletePriorityCandidates(t *testing.T) {
+	store, _ := newTestStoreWithTasks(t)
+	defer store.Close()
+
+	if _, err := store.CreateTask("proj-a", "Task Urgent", "Brief", "Desc", "", "urgent"); err != nil {
+		t.Fatalf("CreateTask with custom priority: %v", err)
+	}
+
+	want := []string{"low", "medium", "high", "urgent"}
+	for _, args := range [][]string{
+		{"set", "-p", "proj-a", "--priority"},
+		{"new", "-p", "proj-a", "--priority"},
+	} {
+		got := completionLines(captureComplete(t, store, args))
+		if len(got) != len(want) {
+			t.Errorf("%v: expected exactly %v, got %v", args, want, got)
+		}
+		for _, cand := range want {
+			if !got[cand] {
+				t.Errorf("%v: missing priority candidate %q: %v", args, cand, got)
+			}
+		}
+		if got["proj-a"] || got["task-alpha"] || got["--title"] {
+			t.Errorf("%v: priority candidates should not include projects, tasks or flags: %v", args, got)
+		}
+	}
 }

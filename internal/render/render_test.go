@@ -3,6 +3,7 @@ package render_test
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestRenderListTable(t *testing.T) {
 		t.Errorf("expected 3 lines (header + 2 rows), got %d: %s", len(lines), output)
 	}
 
-	if !strings.Contains(lines[0], "ID") || !strings.Contains(lines[0], "STATUS") || !strings.Contains(lines[0], "EFFORT") || !strings.Contains(lines[0], "SLUG") || !strings.Contains(lines[0], "CHANGED") {
+	if !strings.Contains(lines[0], "ID") || !strings.Contains(lines[0], "STATUS") || !strings.Contains(lines[0], "EFFORT") || !strings.Contains(lines[0], "PRIORITY") || !strings.Contains(lines[0], "SLUG") || !strings.Contains(lines[0], "CHANGED") {
 		t.Errorf("header missing columns: %s", lines[0])
 	}
 
@@ -49,6 +50,47 @@ func TestRenderListTable(t *testing.T) {
 	}
 	if !strings.Contains(lines[2], "low") {
 		t.Errorf("unset effort should render as low: %s", lines[2])
+	}
+}
+
+// PRIORITY sits immediately after EFFORT on the default face: unset priority
+// renders as low, custom values verbatim.
+func TestRenderListTablePriorityColumn(t *testing.T) {
+	tasks := []*store.Task{
+		{ID: 1, Status: "filed", Priority: "urgent", Slug: "task-urgent", ChangedStatusAt: time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local).Unix()},
+		{ID: 2, Status: "filed", Slug: "task-unset", ChangedStatusAt: time.Date(2026, 1, 2, 11, 0, 0, 0, time.Local).Unix()},
+	}
+
+	var buf bytes.Buffer
+	render.RenderListTable(tasks, &buf, false, false)
+	output := buf.String()
+
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 lines (header + 2 rows), got %d: %s", len(lines), output)
+	}
+
+	cells := func(line string) []string {
+		parts := strings.Split(line, "│")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		return parts
+	}
+
+	header := cells(lines[0])
+	want := []string{"ID", "STATUS", "EFFORT", "PRIORITY", "SLUG", "CHANGED"}
+	if !slices.Equal(header, want) {
+		t.Errorf("header should be %v (PRIORITY after EFFORT), got %v: %s", want, header, lines[0])
+	}
+
+	row := cells(lines[1])
+	if row[3] != "urgent" {
+		t.Errorf("custom priority cell: got %q, want urgent", row[3])
+	}
+	row = cells(lines[2])
+	if row[3] != "low" {
+		t.Errorf("unset priority cell should render as low: got %q", row[3])
 	}
 }
 
@@ -82,25 +124,25 @@ func TestRenderListTableBranchCommitColumns(t *testing.T) {
 	}
 
 	bound := cells(lines[1])
-	if len(bound) != 7 {
-		t.Fatalf("expected 7 columns, got %d: %s", len(bound), lines[1])
+	if len(bound) != 8 {
+		t.Fatalf("expected 8 columns, got %d: %s", len(bound), lines[1])
 	}
-	if bound[5] != "feature/bound" {
-		t.Errorf("branch cell: got %q, want feature/bound", bound[5])
+	if bound[6] != "feature/bound" {
+		t.Errorf("branch cell: got %q, want feature/bound", bound[6])
 	}
-	if bound[6] != fullHash[:7] {
-		t.Errorf("commit cell: got %q, want short hash %q", bound[6], fullHash[:7])
+	if bound[7] != fullHash[:7] {
+		t.Errorf("commit cell: got %q, want short hash %q", bound[7], fullHash[:7])
 	}
 	if strings.Contains(output, fullHash[7:]) {
 		t.Errorf("full hash should not appear; commit column shows the short form: %s", output)
 	}
 
 	bare := cells(lines[2])
-	if len(bare) != 7 {
-		t.Fatalf("expected 7 columns, got %d: %s", len(bare), lines[2])
+	if len(bare) != 8 {
+		t.Fatalf("expected 8 columns, got %d: %s", len(bare), lines[2])
 	}
-	if bare[5] != "-" || bare[6] != "-" {
-		t.Errorf("unset branch/commit cells: got %q/%q, want -/-", bare[5], bare[6])
+	if bare[6] != "-" || bare[7] != "-" {
+		t.Errorf("unset branch/commit cells: got %q/%q, want -/-", bare[6], bare[7])
 	}
 }
 
@@ -120,7 +162,7 @@ func TestRenderListTableDefaultOmitsBranchCommit(t *testing.T) {
 
 	lines := strings.Split(strings.TrimSpace(output), "\n")
 	header := lines[0]
-	for _, col := range []string{"ID", "STATUS", "EFFORT", "SLUG", "CHANGED"} {
+	for _, col := range []string{"ID", "STATUS", "EFFORT", "PRIORITY", "SLUG", "CHANGED"} {
 		if !strings.Contains(header, col) {
 			t.Errorf("default header missing %q: %s", col, header)
 		}
@@ -132,8 +174,8 @@ func TestRenderListTableDefaultOmitsBranchCommit(t *testing.T) {
 		t.Errorf("default table must not render branch or commit values: %s", output)
 	}
 	for _, line := range lines {
-		if n := strings.Count(line, "│"); n != 4 {
-			t.Errorf("default row should have 5 columns, got %d separators: %s", n, line)
+		if n := strings.Count(line, "│"); n != 5 {
+			t.Errorf("default row should have 6 columns, got %d separators: %s", n, line)
 		}
 	}
 }
@@ -221,6 +263,7 @@ func TestRenderShow(t *testing.T) {
 		"date_filed       :",
 		"changed_status_at:",
 		"effort           :",
+		"priority         :",
 	}
 	for _, field := range expectedFields {
 		if !strings.Contains(output, field) {
@@ -295,7 +338,7 @@ func TestRenderGrade(t *testing.T) {
 
 func TestToJSONList(t *testing.T) {
 	tasks := []*store.Task{
-		{ID: 1, UUID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", Project: "testproj", Slug: "task-one", Title: "Task One", Brief: "Brief", FullDesc: "Desc", Status: "filed", Branch: "", CommitHash: "48d0246abcdef0123456789abcdef0123456789a", DateFiled: 1000, ChangedStatusAt: 2000, Effort: "high"},
+		{ID: 1, UUID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", Project: "testproj", Slug: "task-one", Title: "Task One", Brief: "Brief", FullDesc: "Desc", Status: "filed", Branch: "", CommitHash: "48d0246abcdef0123456789abcdef0123456789a", DateFiled: 1000, ChangedStatusAt: 2000, Effort: "high", Priority: "urgent-p1"},
 	}
 
 	data, err := render.ToJSONList(tasks, false)
@@ -322,6 +365,9 @@ func TestToJSONList(t *testing.T) {
 	}
 	if result[0]["effort"] != "high" {
 		t.Errorf("effort: got %v, want high", result[0]["effort"])
+	}
+	if result[0]["priority"] != "urgent-p1" {
+		t.Errorf("priority: got %v, want urgent-p1", result[0]["priority"])
 	}
 	if _, ok := result[0]["group_path"]; ok {
 		t.Errorf("group_path should not appear in json output: %v", result[0])
@@ -403,6 +449,9 @@ func TestToJSONShow(t *testing.T) {
 	}
 	if result["effort"] != "low" {
 		t.Errorf("unset effort should be reported as low: got %v", result["effort"])
+	}
+	if result["priority"] != "low" {
+		t.Errorf("unset priority should be reported as low: got %v", result["priority"])
 	}
 	if _, ok := result["group_path"]; ok {
 		t.Errorf("group_path should not appear in json output: %v", result)

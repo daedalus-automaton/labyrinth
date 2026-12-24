@@ -37,6 +37,7 @@ type Task struct {
 	DateFiled       int64
 	ChangedStatusAt int64
 	Effort          string
+	Priority        string
 }
 
 // EffortDefault is what an unset effort (stored empty) reads as.
@@ -45,6 +46,12 @@ const EffortDefault = "low"
 // EffortLevels are the built-in effort levels; custom values are stored verbatim.
 var EffortLevels = []string{"low", "medium", "high"}
 
+// PriorityDefault is what an unset priority (stored empty) reads as.
+const PriorityDefault = "low"
+
+// PriorityLevels are the built-in priority levels; custom values are stored verbatim.
+var PriorityLevels = []string{"low", "medium", "high"}
+
 // EffectiveEffort resolves the stored effort: empty means unset and reads as
 // low, so every read surface reports an effective value without fallback logic.
 func (t *Task) EffectiveEffort() string {
@@ -52,6 +59,15 @@ func (t *Task) EffectiveEffort() string {
 		return EffortDefault
 	}
 	return t.Effort
+}
+
+// EffectivePriority resolves the stored priority the same way as
+// EffectiveEffort: empty means unset and reads as low.
+func (t *Task) EffectivePriority() string {
+	if t.Priority == "" {
+		return PriorityDefault
+	}
+	return t.Priority
 }
 
 func OpenStore(dbPath string) (*Store, int64, error) {
@@ -102,7 +118,8 @@ func (s *Store) initSchema() error {
 			commit_hash       TEXT,
 			date_filed        INTEGER NOT NULL,
 			changed_status_at INTEGER NOT NULL,
-			effort            TEXT NOT NULL DEFAULT ''
+			effort            TEXT NOT NULL DEFAULT '',
+			priority          TEXT NOT NULL DEFAULT ''
 		);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_project_slug ON tasks(project, slug);
 	`)
@@ -182,7 +199,7 @@ func slugify(title string) string {
 	return s
 }
 
-func (s *Store) CreateTask(project, title, brief, fullDesc, effort string) (*Task, error) {
+func (s *Store) CreateTask(project, title, brief, fullDesc, effort, priority string) (*Task, error) {
 	slug := slugify(title)
 	now := time.Now().Unix()
 	uuid := generateUUID()
@@ -201,9 +218,9 @@ func (s *Store) CreateTask(project, title, brief, fullDesc, effort string) (*Tas
 		return nil, err
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO tasks (uuid, project, slug, title, brief, full_desc, status, date_filed, changed_status_at, effort)
-		 VALUES (?, ?, ?, ?, ?, ?, 'filed', ?, ?, ?)`,
-		uuid, project, slug, title, brief, fullDesc, now, now, effort,
+		`INSERT INTO tasks (uuid, project, slug, title, brief, full_desc, status, date_filed, changed_status_at, effort, priority)
+		 VALUES (?, ?, ?, ?, ?, ?, 'filed', ?, ?, ?, ?)`,
+		uuid, project, slug, title, brief, fullDesc, now, now, effort, priority,
 	)
 	if err != nil {
 		return nil, err
@@ -214,11 +231,11 @@ func (s *Store) CreateTask(project, title, brief, fullDesc, effort string) (*Tas
 
 func (s *Store) GetTaskByID(id int64) (*Task, error) {
 	row := s.db.QueryRow(
-		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort
+		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort, priority
 		 FROM tasks WHERE id = ?`, id,
 	)
 	var t Task
-	if err := row.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
+	if err := row.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort, &t.Priority); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("task not found")
 		}
@@ -244,7 +261,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	}
 	var tasks []*Task
 	rows, err := s.db.Query(
-		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort
+		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort, priority
 		 FROM tasks WHERE project = ? AND slug = ?`,
 		project, ref,
 	)
@@ -254,7 +271,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var t Task
-		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
+		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort, &t.Priority); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, &t)
@@ -271,7 +288,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	}
 	likeRef := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(ref) + "%"
 	rows, err = s.db.Query(
-		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort
+		`SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort, priority
 		 FROM tasks WHERE project = ? AND slug LIKE ? ESCAPE '\' ORDER BY slug`,
 		project, likeRef,
 	)
@@ -281,7 +298,7 @@ func (s *Store) ResolveTaskRef(project, ref string) (*Task, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var t Task
-		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
+		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort, &t.Priority); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, &t)
@@ -342,14 +359,39 @@ func generateUUID() string {
 	)
 }
 
-func (s *Store) ListTasks(project, stateFilter string) ([]*Task, error) {
-	query := `SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort FROM tasks WHERE project = ?`
+// sortColumns maps the --sort column names to their SQL expressions; the
+// whitelist doubles as the injection guard for the interpolated ORDER BY.
+var sortColumns = map[string]string{
+	"id":       "id",
+	"status":   "status",
+	"effort":   "effort",
+	"priority": "priority",
+	"slug":     "slug",
+	"changed":  "changed_status_at",
+}
+
+func (s *Store) ListTasks(project, stateFilter, sortCol string, desc bool) ([]*Task, error) {
+	query := `SELECT id, uuid, project, slug, title, brief, full_desc, status, COALESCE(branch, ''), COALESCE(commit_hash, ''), date_filed, changed_status_at, effort, priority FROM tasks WHERE project = ?`
 	args := []any{project}
 	if stateFilter != "" {
 		query += ` AND status = ?`
 		args = append(args, stateFilter)
 	}
-	query += ` ORDER BY CASE status WHEN 'implemented' THEN 1 WHEN 'merged' THEN 2 WHEN 'filed' THEN 3 ELSE 0 END ASC, changed_status_at ASC, id ASC`
+	if sortCol != "" {
+		col, ok := sortColumns[sortCol]
+		if !ok {
+			return nil, fmt.Errorf("unknown sort column: %s (must be one of: id, status, effort, priority, slug, changed)", sortCol)
+		}
+		// effort/priority sort as stored text (alphabetical), a stamped
+		// limitation; ordinal ordering would need a level→rank mapping here.
+		order := col
+		if desc {
+			order += " DESC"
+		}
+		query += ` ORDER BY ` + order + `, id ASC`
+	} else {
+		query += ` ORDER BY CASE status WHEN 'implemented' THEN 1 WHEN 'merged' THEN 2 WHEN 'filed' THEN 3 ELSE 0 END ASC, changed_status_at ASC, id ASC`
+	}
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -358,7 +400,7 @@ func (s *Store) ListTasks(project, stateFilter string) ([]*Task, error) {
 	var tasks []*Task
 	for rows.Next() {
 		var t Task
-		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort); err != nil {
+		if err := rows.Scan(&t.ID, &t.UUID, &t.Project, &t.Slug, &t.Title, &t.Brief, &t.FullDesc, &t.Status, &t.Branch, &t.CommitHash, &t.DateFiled, &t.ChangedStatusAt, &t.Effort, &t.Priority); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, &t)
@@ -366,7 +408,7 @@ func (s *Store) ListTasks(project, stateFilter string) ([]*Task, error) {
 	return tasks, nil
 }
 
-func (s *Store) UpdateTaskFields(id int64, title, brief, effort *string) error {
+func (s *Store) UpdateTaskFields(id int64, title, brief, effort, priority *string) error {
 	t, err := s.GetTaskByID(id)
 	if err != nil {
 		return err
@@ -398,9 +440,12 @@ func (s *Store) UpdateTaskFields(id int64, title, brief, effort *string) error {
 	if effort != nil {
 		t.Effort = *effort
 	}
+	if priority != nil {
+		t.Priority = *priority
+	}
 	_, err = s.db.Exec(
-		`UPDATE tasks SET slug = ?, title = ?, brief = ?, effort = ? WHERE id = ?`,
-		t.Slug, t.Title, t.Brief, t.Effort, id,
+		`UPDATE tasks SET slug = ?, title = ?, brief = ?, effort = ?, priority = ? WHERE id = ?`,
+		t.Slug, t.Title, t.Brief, t.Effort, t.Priority, id,
 	)
 	return err
 }
@@ -477,6 +522,26 @@ func (s *Store) GetDistinctEfforts(project string) ([]string, error) {
 		efforts = append(efforts, e)
 	}
 	return efforts, nil
+}
+
+func (s *Store) GetDistinctPriorities(project string) ([]string, error) {
+	rows, err := s.db.Query(
+		`SELECT DISTINCT priority FROM tasks WHERE project = ? AND priority != '' ORDER BY priority`,
+		project,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var priorities []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		priorities = append(priorities, p)
+	}
+	return priorities, nil
 }
 
 func (s *Store) GetProjectTaskCounts(project string) (open, closed int, err error) {

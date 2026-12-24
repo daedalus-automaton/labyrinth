@@ -47,7 +47,7 @@ func cmdInit(ctx context.Context, st *store.Store, stdout, stderr io.Writer) int
 	return 0
 }
 
-func cmdNew(ctx context.Context, st *store.Store, title, brief, desc, effort, project string, stdout, stderr io.Writer) int {
+func cmdNew(ctx context.Context, st *store.Store, title, brief, desc, effort, priority, project string, stdout, stderr io.Writer) int {
 	if project == "" {
 		repoPath, err := git.RepoRoot()
 		if err != nil {
@@ -67,7 +67,7 @@ func cmdNew(ctx context.Context, st *store.Store, title, brief, desc, effort, pr
 			return 1
 		}
 	}
-	task, err := st.CreateTask(project, title, brief, desc, effort)
+	task, err := st.CreateTask(project, title, brief, desc, effort, priority)
 	if err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
@@ -86,7 +86,7 @@ func invalidStateMsg(status string) string {
 	return fmt.Sprintf("labyrinth: invalid state: %s (must be one of: filed, started, implemented, merged, indexed, deleted, deferred, failed, undefined)\n", status)
 }
 
-func cmdList(ctx context.Context, st *store.Store, project, state string, jsonOut, branches, all bool, hide []string, stdout, stderr io.Writer) int {
+func cmdList(ctx context.Context, st *store.Store, project, state, sortCol string, desc, jsonOut, branches, all bool, hide []string, stdout, stderr io.Writer) int {
 	// The hidden set starts at {indexed} (closed bookkeeping); every
 	// -h/--hide occurrence — repeatable, comma-separated values accepted —
 	// is unioned in. An explicit -s state filter or -a reveals everything.
@@ -109,7 +109,7 @@ func cmdList(ctx context.Context, st *store.Store, project, state string, jsonOu
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
 	}
-	tasks, err := st.ListTasks(project, state)
+	tasks, err := st.ListTasks(project, state, sortCol, desc)
 	if err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
@@ -190,7 +190,7 @@ func cmdShow(ctx context.Context, st *store.Store, ref, project string, jsonOut 
 	return 0
 }
 
-func cmdSet(ctx context.Context, st *store.Store, ref, title, brief, effort, project string, stderr io.Writer) int {
+func cmdSet(ctx context.Context, st *store.Store, ref, title, brief, effort, priority, project string, stderr io.Writer) int {
 	project, err := resolveProject(st, project)
 	if err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
@@ -201,7 +201,7 @@ func cmdSet(ctx context.Context, st *store.Store, ref, title, brief, effort, pro
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
 	}
-	var t, b, e *string
+	var t, b, e, pr *string
 	if title != "" {
 		t = &title
 	}
@@ -216,7 +216,15 @@ func cmdSet(ctx context.Context, st *store.Store, ref, title, brief, effort, pro
 			e = &effort
 		}
 	}
-	if err := st.UpdateTaskFields(task.ID, t, b, e); err != nil {
+	if priority != "" {
+		if priority == "-" {
+			empty := ""
+			pr = &empty
+		} else {
+			pr = &priority
+		}
+	}
+	if err := st.UpdateTaskFields(task.ID, t, b, e, pr); err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
 	}
@@ -376,7 +384,7 @@ func cmdBranches(ctx context.Context, st *store.Store, project string, stdout, s
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1
 	}
-	tasks, err := st.ListTasks(project, "")
+	tasks, err := st.ListTasks(project, "", "", false)
 	if err != nil {
 		fmt.Fprintf(stderr, "labyrinth: %v\n", err)
 		return 1

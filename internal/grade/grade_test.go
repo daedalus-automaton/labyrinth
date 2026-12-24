@@ -177,7 +177,7 @@ func TestGradeFastPathMerge(t *testing.T) {
 		t.Fatalf("merge: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Fast Path Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Fast Path Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestGradeSquashMerge(t *testing.T) {
 		t.Fatalf("squash merge: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Squash Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Squash Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestGradeNotMerged(t *testing.T) {
 		t.Fatalf("checkout master: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Not Merged Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Not Merged Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -341,7 +341,7 @@ func TestGradeNoBranch(t *testing.T) {
 	store, _, _ := newTestStoreWithRepo(t)
 	defer store.Close()
 
-	task, err := store.CreateTask("testproj", "No Branch Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "No Branch Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -371,7 +371,7 @@ func TestGradeBranchNotFound(t *testing.T) {
 	store, _, _ := newTestStoreWithRepo(t)
 	defer store.Close()
 
-	task, err := store.CreateTask("testproj", "Bad Branch Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Bad Branch Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -435,7 +435,7 @@ func TestGradeClosedStateNotRegraded(t *testing.T) {
 		t.Fatalf("merge: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Closed Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Closed Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -498,7 +498,7 @@ func TestGradeStartedTask(t *testing.T) {
 		t.Fatalf("merge: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Started Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Started Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -564,7 +564,7 @@ func TestGradeFailedTaskNotGraded(t *testing.T) {
 		t.Fatalf("merge: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Failed Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Failed Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -640,15 +640,15 @@ func TestGradeAllFiledImplemented(t *testing.T) {
 		t.Fatalf("checkout master: %v", err)
 	}
 
-	t1, _ := store.CreateTask("testproj", "Task One", "B", "D", "")
+	t1, _ := store.CreateTask("testproj", "Task One", "B", "D", "", "")
 	store.UpdateTaskBranch(t1.ID, "feature/one")
 	store.UpdateTaskStatus(t1.ID, "implemented")
 
-	t2, _ := store.CreateTask("testproj", "Task Two", "B", "D", "")
+	t2, _ := store.CreateTask("testproj", "Task Two", "B", "D", "", "")
 	store.UpdateTaskBranch(t2.ID, "feature/two")
 	store.UpdateTaskStatus(t2.ID, "filed")
 
-	t3, _ := store.CreateTask("testproj", "Task Three", "B", "D", "")
+	t3, _ := store.CreateTask("testproj", "Task Three", "B", "D", "", "")
 	store.UpdateTaskStatus(t3.ID, "merged")
 
 	results, err := grade.GradeTasks(ctx, store, "testproj", nil, "", "develop", "master", false)
@@ -721,7 +721,7 @@ func TestGradeContainmentInOtherBranch(t *testing.T) {
 		t.Fatalf("checkout master: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Contained Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Contained Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -796,7 +796,7 @@ func TestGradePrunedTip(t *testing.T) {
 		t.Fatal("branch should not exist after prune")
 	}
 
-	task, err := store.CreateTask("testproj", "Pruned Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Pruned Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -870,7 +870,7 @@ func TestGradeForkPointNoiseFiltered(t *testing.T) {
 		t.Fatalf("squash merge: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Noise Filter Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Noise Filter Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -927,7 +927,7 @@ func TestGradeTargetSelectionDefault(t *testing.T) {
 		t.Fatalf("merge: %v", err)
 	}
 
-	task, _ := store.CreateTask("testproj", "Default Target", "B", "D", "")
+	task, _ := store.CreateTask("testproj", "Default Target", "B", "D", "", "")
 	store.UpdateTaskBranch(task.ID, "feature/default")
 	store.UpdateTaskStatus(task.ID, "implemented")
 
@@ -990,7 +990,7 @@ func TestGradeTargetSelectionExplicitBranch(t *testing.T) {
 		t.Fatalf("checkout master: %v", err)
 	}
 
-	task, _ := store.CreateTask("testproj", "Explicit Target", "B", "D", "")
+	task, _ := store.CreateTask("testproj", "Explicit Target", "B", "D", "", "")
 	store.UpdateTaskBranch(task.ID, "feature/explicit")
 	store.UpdateTaskStatus(task.ID, "implemented")
 
@@ -1035,7 +1035,7 @@ func TestGradeAutoDetectDefault(t *testing.T) {
 		t.Fatalf("merge: %v", err)
 	}
 
-	task, _ := store.CreateTask("testproj", "Auto Detect", "B", "D", "")
+	task, _ := store.CreateTask("testproj", "Auto Detect", "B", "D", "", "")
 	store.UpdateTaskBranch(task.ID, "feature/autodetect")
 	store.UpdateTaskStatus(task.ID, "implemented")
 
@@ -1062,7 +1062,7 @@ func TestGradeNoRepoRegistered(t *testing.T) {
 
 	store.RegisterProject("nonrepo", "")
 
-	task, _ := store.CreateTask("nonrepo", "Task", "B", "D", "")
+	task, _ := store.CreateTask("nonrepo", "Task", "B", "D", "", "")
 	store.UpdateTaskStatus(task.ID, "implemented")
 
 	_, err = grade.GradeTasks(ctx, store, "nonrepo", []string{strconv.FormatInt(task.ID, 10)}, "", "develop", "master", false)
@@ -1086,7 +1086,7 @@ func TestGradeStateCommandsWorkOnNonRepo(t *testing.T) {
 
 	store.RegisterProject("nonrepo", "")
 
-	task, _ := store.CreateTask("nonrepo", "Task", "B", "D", "")
+	task, _ := store.CreateTask("nonrepo", "Task", "B", "D", "", "")
 	err = store.UpdateTaskStatus(task.ID, "implemented")
 	if err != nil {
 		t.Fatalf("UpdateTaskStatus: %v", err)
@@ -1176,7 +1176,7 @@ func TestGradeDanglingBranchReachableCommitHashMerges(t *testing.T) {
 		t.Fatalf("delete branch: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Dangling Branch Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Dangling Branch Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -1256,7 +1256,7 @@ func TestGradeResolvableBranchTakesPrecedenceOverHash(t *testing.T) {
 		t.Fatalf("merge: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Live Branch Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Live Branch Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -1320,7 +1320,7 @@ func TestGradeResolvableBranchUnmergedIgnoresHash(t *testing.T) {
 		t.Fatalf("checkout master: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Unmerged Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Unmerged Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -1371,7 +1371,7 @@ func TestGradeUnknownCommitHashNotVerified(t *testing.T) {
 		t.Fatalf("create commit: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Unknown Hash Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Unknown Hash Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
@@ -1424,7 +1424,7 @@ func TestGradeHashOnlyTaskSweptAndMerged(t *testing.T) {
 		t.Fatalf("create commit: %v", err)
 	}
 
-	hashOnly, err := store.CreateTask("testproj", "Hash Only Task", "Brief", "Desc", "")
+	hashOnly, err := store.CreateTask("testproj", "Hash Only Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask hash-only: %v", err)
 	}
@@ -1435,7 +1435,7 @@ func TestGradeHashOnlyTaskSweptAndMerged(t *testing.T) {
 		t.Fatalf("UpdateTaskStatus: %v", err)
 	}
 
-	bare, err := store.CreateTask("testproj", "Bare Task", "Brief", "Desc", "")
+	bare, err := store.CreateTask("testproj", "Bare Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask bare: %v", err)
 	}
@@ -1511,7 +1511,7 @@ func TestGradeSquashedHashWithDanglingBranchStaysOpen(t *testing.T) {
 		t.Fatalf("delete branch: %v", err)
 	}
 
-	task, err := store.CreateTask("testproj", "Squashed Task", "Brief", "Desc", "")
+	task, err := store.CreateTask("testproj", "Squashed Task", "Brief", "Desc", "", "")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}

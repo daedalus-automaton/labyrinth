@@ -8,11 +8,11 @@ import (
 func printUsageTo(w io.Writer) {
 	fmt.Fprintln(w, `usage: labyrinth [-v | --version] [-h | --help]
        labyrinth init
-       labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--effort <level>]
-       labyrinth list [-s <state>] [-b | --branches] [-a | --all] [-h | --hide <status>...] [--json] [-p <project>]
+       labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--effort <level>] [--priority <level>]
+       labyrinth list [-s <state>] [-S <column>] [--desc] [-b | --branches] [-a | --all] [-h | --hide <status>...] [--json] [-p <project>]
        labyrinth projects [--json]
        labyrinth show <task> [--json] [-p <project>]
-       labyrinth set <task> [--title <t>] [--brief <b>] [--effort <level>] [-p <project>]
+       labyrinth set <task> [--title <t>] [--brief <b>] [--effort <level>] [--priority <level>] [-p <project>]
        labyrinth edit <task> [-p <project>]
        labyrinth state <task> <filed|started|implemented|merged|indexed|deleted|deferred|failed|undefined> [-p <project>]
        labyrinth attach <task> <branch-ref> [--commit <hash>] [-p <project>]
@@ -51,19 +51,22 @@ var subUsageTable = map[string]subUsage{
 		synopsis: []string{"usage: labyrinth init"},
 	},
 	"new": {
-		synopsis: []string{"usage: labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--effort <level>]"},
+		synopsis: []string{"usage: labyrinth new <title> --brief <text> --desc <text> [-p <project>] [--effort <level>] [--priority <level>]"},
 		flags: []subFlag{
 			{long: "brief", placeholder: "text", usage: "brief description"},
 			{long: "desc", placeholder: "text", usage: "full description"},
 			{short: "p", long: "project", placeholder: "project", usage: "project name"},
 			{short: "e", long: "effort", placeholder: "level", usage: "effort level (low|medium|high or custom)"},
+			{long: "priority", placeholder: "level", usage: "priority level (low|medium|high or custom)"},
 		},
 	},
 	"list": {
-		synopsis: []string{"usage: labyrinth list [-s <state>] [-b | --branches] [-a | --all] [-h | --hide <status>...] [--json] [-p <project>]"},
+		synopsis: []string{"usage: labyrinth list [-s <state>] [-S <column>] [--desc] [-b | --branches] [-a | --all] [-h | --hide <status>...] [--json] [-p <project>]"},
 		flags: []subFlag{
 			{short: "p", long: "project", placeholder: "project", usage: "project name"},
 			{short: "s", long: "state", placeholder: "state", usage: "state filter"},
+			{short: "S", long: "sort", placeholder: "column", usage: "sort by column (id, status, effort, priority, slug, changed)"},
+			{long: "desc", usage: "sort descending (inverts --sort)"},
 			{long: "json", usage: "JSON output"},
 			{short: "b", long: "branches", usage: "show BRANCH and COMMIT columns"},
 			{short: "a", long: "all", usage: "include hidden statuses"},
@@ -84,12 +87,13 @@ var subUsageTable = map[string]subUsage{
 		},
 	},
 	"set": {
-		synopsis: []string{"usage: labyrinth set <task> [--title <t>] [--brief <b>] [--effort <level>] [-p <project>]"},
+		synopsis: []string{"usage: labyrinth set <task> [--title <t>] [--brief <b>] [--effort <level>] [--priority <level>] [-p <project>]"},
 		flags: []subFlag{
 			{short: "p", long: "project", placeholder: "project", usage: "project name"},
 			{long: "title", placeholder: "t", usage: "title"},
 			{long: "brief", placeholder: "b", usage: "brief description"},
 			{short: "e", long: "effort", placeholder: "level", usage: "effort level ('-' resets to low)"},
+			{long: "priority", placeholder: "level", usage: "priority level ('-' resets to low)"},
 		},
 	},
 	"edit": {

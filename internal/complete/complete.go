@@ -198,13 +198,20 @@ func RunComplete(ctx context.Context, st *store.Store, shell string, args []stri
 		return nil
 	}
 
+	if (subcmd == "new" || subcmd == "set") && valueFlagPending(subcmdArgs, cursor, "--priority") {
+		printPriorities(st, getProjectFromArgs(subcmdArgs))
+		return nil
+	}
+
 	switch subcmd {
 	case "init", "projects", "completions", "version", "help":
 		printFlags(subcmd)
 	case "new":
 		printFlags(subcmd)
 	case "list":
-		if valueFlagPending(subcmdArgs, cursor, "-s", "--state", "-h", "--hide") {
+		if valueFlagPending(subcmdArgs, cursor, "-S", "--sort") {
+			printSortColumns()
+		} else if valueFlagPending(subcmdArgs, cursor, "-s", "--state", "-h", "--hide") {
 			printStates()
 		} else {
 			printFlags(subcmd)
@@ -220,7 +227,7 @@ func RunComplete(ctx context.Context, st *store.Store, shell string, args []stri
 	case "set":
 		if strings.HasPrefix(lastArg, "-") {
 			printFlags(subcmd)
-		} else if positionalCount(subcmdArgs, []string{"-p", "--project", "--title", "--brief", "-e", "--effort"}) == 0 {
+		} else if positionalCount(subcmdArgs, []string{"-p", "--project", "--title", "--brief", "-e", "--effort", "--priority"}) == 0 {
 			printTaskRefs(st, getProjectFromArgs(subcmdArgs))
 		} else {
 			printFlags(subcmd)
@@ -352,11 +359,11 @@ func printSubcommands() {
 func printFlags(subcmd string) {
 	flags := map[string][]string{
 		"init":        {},
-		"new":         {"--brief", "--desc", "-p", "--project", "--effort", "-e"},
-		"list":        {"-s", "--state", "-b", "--branches", "-a", "--all", "-h", "--hide", "-p", "--project", "--json"},
+		"new":         {"--brief", "--desc", "-p", "--project", "--effort", "-e", "--priority"},
+		"list":        {"-s", "--state", "-S", "--sort", "--desc", "-b", "--branches", "-a", "--all", "-h", "--hide", "-p", "--project", "--json"},
 		"projects":    {"--json"},
 		"show":        {"--json", "-p", "--project"},
-		"set":         {"--title", "--brief", "--effort", "-e", "-p", "--project"},
+		"set":         {"--title", "--brief", "--effort", "-e", "--priority", "-p", "--project"},
 		"edit":        {"-p", "--project"},
 		"state":       {"-p", "--project"},
 		"attach":      {"-p", "--project", "--commit"},
@@ -438,12 +445,39 @@ func printEfforts(st *store.Store, project string) {
 	}
 }
 
+func printPriorities(st *store.Store, project string) {
+	project = resolveProjectForCompletion(st, project)
+	builtin := make(map[string]bool, len(store.PriorityLevels))
+	for _, l := range store.PriorityLevels {
+		fmt.Println(l)
+		builtin[l] = true
+	}
+	if project == "" {
+		return
+	}
+	priorities, err := st.GetDistinctPriorities(project)
+	if err != nil {
+		return
+	}
+	for _, p := range priorities {
+		if !builtin[p] {
+			fmt.Println(p)
+		}
+	}
+}
+
+func printSortColumns() {
+	for _, col := range []string{"id", "status", "effort", "priority", "slug", "changed"} {
+		fmt.Println(col)
+	}
+}
+
 func printTaskRefs(st *store.Store, project string) {
 	project = resolveProjectForCompletion(st, project)
 	if project == "" {
 		return
 	}
-	tasks, err := st.ListTasks(project, "")
+	tasks, err := st.ListTasks(project, "", "", false)
 	if err != nil {
 		return
 	}
