@@ -87,10 +87,10 @@ func invalidStateMsg(status string) string {
 }
 
 func cmdList(ctx context.Context, st *store.Store, project, state, sortCol string, desc, jsonOut, branches, all bool, hide []string, stdout, stderr io.Writer) int {
-	// The hidden set starts at {indexed} (closed bookkeeping); every
+	// The hidden set starts at {indexed, deleted} (closed bookkeeping); every
 	// -h/--hide occurrence — repeatable, comma-separated values accepted —
 	// is unioned in. An explicit -s state filter or -a reveals everything.
-	hidden := map[string]bool{"indexed": true}
+	hidden := map[string]bool{"indexed": true, "deleted": true}
 	for _, occurrence := range hide {
 		for _, s := range strings.Split(occurrence, ",") {
 			s = strings.TrimSpace(s)

@@ -1368,15 +1368,18 @@ func TestCLIListDefaultColumns(t *testing.T) {
 	}
 }
 
-// indexed is closed bookkeeping: the default list hides it while merged and
-// implemented stay visible, -a reveals it again, an explicit -s state filter
-// wins over the hiding, and --json mirrors the table.
-func TestCLIListHidesIndexedByDefault(t *testing.T) {
+// indexed and deleted are closed bookkeeping: the default list hides both
+// while every open state (filed, implemented, merged, started) stays visible,
+// -a reveals the hidden ones again, an explicit -s state filter wins over the
+// hiding, and --json mirrors the table.
+func TestCLIListHidesClosedBookkeepingByDefault(t *testing.T) {
 	_, dbPath, _, _, _ := newTestCLI(t)
 
 	runCLI(t, dbPath, "new", "Filed Task", "--brief", "B", "--desc", "D")
 	runCLI(t, dbPath, "new", "Done Task", "--brief", "B", "--desc", "D")
 	runCLI(t, dbPath, "new", "Merged Task", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Started Task", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Deleted Task", "--brief", "B", "--desc", "D")
 	runCLI(t, dbPath, "new", "Indexed Task", "--brief", "B", "--desc", "D")
 
 	store, _, err := lstore.OpenStore(dbPath)
@@ -1388,6 +1391,8 @@ func TestCLIListHidesIndexedByDefault(t *testing.T) {
 		"filed-task":   "filed",
 		"done-task":    "implemented",
 		"merged-task":  "merged",
+		"started-task": "started",
+		"deleted-task": "deleted",
 		"indexed-task": "indexed",
 	}
 	for _, tsk := range tasks {
@@ -1403,21 +1408,25 @@ func TestCLIListHidesIndexedByDefault(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code: got %d, want 0, stderr: %s", code, stderr)
 	}
-	for _, slug := range []string{"filed-task", "done-task", "merged-task"} {
+	for _, slug := range []string{"filed-task", "done-task", "merged-task", "started-task"} {
 		if !strings.Contains(stdout, slug) {
 			t.Errorf("default list should show %s: %s", slug, stdout)
 		}
 	}
-	if strings.Contains(stdout, "indexed-task") {
-		t.Errorf("default list should hide indexed tasks: %s", stdout)
+	for _, slug := range []string{"indexed-task", "deleted-task"} {
+		if strings.Contains(stdout, slug) {
+			t.Errorf("default list should hide %s: %s", slug, stdout)
+		}
 	}
 
 	stdout, _, code = runCLI(t, dbPath, "list", "-a")
 	if code != 0 {
 		t.Fatalf("list -a exit code: got %d, want 0", code)
 	}
-	if !strings.Contains(stdout, "indexed-task") {
-		t.Errorf("list -a should reveal indexed tasks: %s", stdout)
+	for _, slug := range []string{"indexed-task", "deleted-task"} {
+		if !strings.Contains(stdout, slug) {
+			t.Errorf("list -a should reveal %s: %s", slug, stdout)
+		}
 	}
 
 	stdout, _, code = runCLI(t, dbPath, "list", "-s", "indexed")
@@ -1431,12 +1440,25 @@ func TestCLIListHidesIndexedByDefault(t *testing.T) {
 		t.Errorf("-s indexed should show only indexed tasks: %s", stdout)
 	}
 
+	stdout, _, code = runCLI(t, dbPath, "list", "-s", "deleted")
+	if code != 0 {
+		t.Fatalf("list -s deleted exit code: got %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "deleted-task") {
+		t.Errorf("-s deleted should show deleted tasks without -a: %s", stdout)
+	}
+	if strings.Contains(stdout, "filed-task") {
+		t.Errorf("-s deleted should show only deleted tasks: %s", stdout)
+	}
+
 	stdout, _, code = runCLI(t, dbPath, "list", "--json")
 	if code != 0 {
 		t.Fatalf("list --json exit code: got %d, want 0", code)
 	}
-	if strings.Contains(stdout, "indexed-task") {
-		t.Errorf("default list json should hide indexed tasks: %s", stdout)
+	for _, slug := range []string{"indexed-task", "deleted-task"} {
+		if strings.Contains(stdout, slug) {
+			t.Errorf("default list json should hide %s: %s", slug, stdout)
+		}
 	}
 	if !strings.Contains(stdout, "merged-task") {
 		t.Errorf("default list json should show merged tasks: %s", stdout)
@@ -1446,8 +1468,10 @@ func TestCLIListHidesIndexedByDefault(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("list --json -a exit code: got %d, want 0", code)
 	}
-	if !strings.Contains(stdout, "indexed-task") {
-		t.Errorf("list --json -a should reveal indexed tasks: %s", stdout)
+	for _, slug := range []string{"indexed-task", "deleted-task"} {
+		if !strings.Contains(stdout, slug) {
+			t.Errorf("list --json -a should reveal %s: %s", slug, stdout)
+		}
 	}
 
 	stdout, _, code = runCLI(t, dbPath, "list", "--json", "-s", "indexed")
@@ -1469,6 +1493,7 @@ func TestCLIListHideFlag(t *testing.T) {
 	runCLI(t, dbPath, "new", "Filed Task", "--brief", "B", "--desc", "D")
 	runCLI(t, dbPath, "new", "Merged Task", "--brief", "B", "--desc", "D")
 	runCLI(t, dbPath, "new", "Indexed Task", "--brief", "B", "--desc", "D")
+	runCLI(t, dbPath, "new", "Deleted Task", "--brief", "B", "--desc", "D")
 
 	store, _, err := lstore.OpenStore(dbPath)
 	if err != nil {
@@ -1479,6 +1504,7 @@ func TestCLIListHideFlag(t *testing.T) {
 		"filed-task":   "filed",
 		"merged-task":  "merged",
 		"indexed-task": "indexed",
+		"deleted-task": "deleted",
 	}
 	for _, tsk := range tasks {
 		if status, ok := statusBySlug[tsk.Slug]; ok {
@@ -1502,6 +1528,9 @@ func TestCLIListHideFlag(t *testing.T) {
 	}
 	if strings.Contains(stdout, "indexed-task") {
 		t.Errorf("indexed stays hidden alongside -h merged: %s", stdout)
+	}
+	if strings.Contains(stdout, "deleted-task") {
+		t.Errorf("deleted stays hidden alongside -h merged: %s", stdout)
 	}
 
 	// Repeated occurrences union into one exclusion set.
@@ -1529,6 +1558,9 @@ func TestCLIListHideFlag(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "indexed-task") {
 		t.Errorf("-a should reveal indexed rows again: %s", stdout)
+	}
+	if !strings.Contains(stdout, "deleted-task") {
+		t.Errorf("-a should reveal deleted rows again: %s", stdout)
 	}
 
 	// An explicit -s state filter wins over -h.
